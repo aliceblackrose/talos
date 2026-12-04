@@ -63,10 +63,7 @@ fn typed_ids_use_the_validated_wire_representation() {
         serde_json::from_str::<ApplicationId>("\"123\"").unwrap(),
         id
     );
-    assert_eq!(
-        serde_json::from_str::<ApplicationId>("123").unwrap(),
-        id
-    );
+    assert_eq!(serde_json::from_str::<ApplicationId>("123").unwrap(), id);
 }
 
 #[test]
@@ -108,7 +105,13 @@ fn credentials_are_redacted_and_header_unsafe_values_are_rejected() {
     let token = BotToken::new(fake.to_owned()).unwrap();
     assert_eq!(token.expose_secret(), fake);
     assert_eq!(format!("{token:?}"), "BotToken([REDACTED])");
-    for value in ["", "fixture secret", "fixture\r\nsecret", "fixture\0secret", "é"] {
+    for value in [
+        "",
+        "fixture secret",
+        "fixture\r\nsecret",
+        "fixture\0secret",
+        "é",
+    ] {
         let error = BotToken::new(value.to_owned()).unwrap_err();
         assert_eq!(error, Error::InvalidBotToken);
         assert!(!error.to_string().contains("fixture"));

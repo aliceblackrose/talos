@@ -22,8 +22,11 @@ Status: implemented in source; **not yet build-verified**.
 - Inspected main: only AGENTS.md; no prior implementation, manifests, CI or tests.
 - Checked availability using `command -v cargo` and `command -v rustc`: neither
   executable was found in the implementation environment.
-- Formatting, compilation, Clippy, unit/integration/doc tests, release build,
-  documentation, dependency resolution/security/license checks: not run.
+- Local formatting, compilation, Clippy, tests, release build and documentation: not run.
+- GitHub Actions run 47424672115: dependency resolution succeeded on both Rust
+  1.85.0 and stable; formatting failed on both, so all later gates were skipped.
+  Applied the reported rustfmt corrections; follow-up CI pending.
+- Dependency security/license checks: not run.
 - Live Discord integration: out of scope for Phase 01. No credentials used.
 
 ## Exit gates

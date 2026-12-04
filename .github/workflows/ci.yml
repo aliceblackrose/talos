@@ -21,7 +21,9 @@ jobs:
       CARGO_TERM_COLOR: always
       RUSTDOCFLAGS: '-D warnings'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: rustup toolchain install "${{ matrix.toolchain }}" --profile minimal --component rustfmt --component clippy
       - name: Select toolchain
@@ -30,6 +32,7 @@ jobs:
         run: |
           if [ ! -f Cargo.lock ]; then
             cargo generate-lockfile
+            cat Cargo.lock
           fi
       - name: Formatting
         run: cargo fmt --all -- --check

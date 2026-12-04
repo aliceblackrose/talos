@@ -29,7 +29,9 @@ impl fmt::Display for Error {
             Self::InvalidBotToken => f.write_str(
                 "expected a nonempty bot token without whitespace or non-ASCII characters",
             ),
-            Self::MissingEnvironmentVariable(name) => write!(f, "missing environment variable {name}"),
+            Self::MissingEnvironmentVariable(name) => {
+                write!(f, "missing environment variable {name}")
+            }
             Self::InvalidEnvironmentEncoding(name) => {
                 write!(f, "environment variable {name} is not valid Unicode")
             }

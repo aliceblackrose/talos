@@ -24,6 +24,12 @@
 - Errors are typed and do not retain raw credential input. Further error
   categories will be introduced with actual transport behavior.
 - No network operations, async runtime, framework or background workers in core.
+- Environment-loading integration tests use isolated child test processes to avoid
+  modifying process-global variables or exposing inherited credentials.
+- Cargo.lock is committed and CI must not resolve replacement versions. The
+  CI-only cargo-deny tool checks advisories, dependency licenses and sources.
+  MIT, Apache-2.0 and Unicode-3.0 form the initial proposed allowlist; Talos
+  remains unpublished without an assigned project license.
 
 ## Protocol references
 

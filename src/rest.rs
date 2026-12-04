@@ -1,5 +1,6 @@
 //! Bot-authenticated Discord REST v10 and per-client rate-limit coordination.
 
+mod attachments;
 mod commands;
 mod guilds;
 mod messages;
@@ -27,6 +28,7 @@ use ureq::{
 use crate::{
     API_VERSION, Application, ApplicationId, BotToken, ChannelId, GuildId, MessageId, UserId,
 };
+pub use attachments::{AttachmentUpload, MessageAttachment};
 use commands::CommandOperation;
 pub use commands::{
     ChatInputCommand, Command, CommandOptionDefinition, CommandScope, RegisteredCommandOption,
@@ -55,6 +57,7 @@ pub enum RestError {
     InvalidCommand,
     InvalidMessage,
     InvalidGuildChange,
+    InvalidAttachment,
     Timeout,
     Transport,
     StateUnavailable,
@@ -82,6 +85,9 @@ impl fmt::Display for RestError {
             }
             Self::Timeout => f.write_str("Discord REST request timed out"),
             Self::InvalidGuildChange => f.write_str("invalid Discord guild resource parameters"),
+            Self::InvalidAttachment => {
+                f.write_str("invalid Discord attachment name, count, or size")
+            }
             Self::Transport => f.write_str("Discord REST transport failed"),
             Self::StateUnavailable => f.write_str("Discord REST rate-limit state is unavailable"),
             Self::Http {
@@ -210,6 +216,16 @@ impl RestClient {
         body: Option<Vec<u8>>,
         finish: impl FnOnce(&mut Response<ureq::Body>) -> Result<T, RestError>,
     ) -> Result<T, RestError> {
+        self.execute_content(route, body, "application/json", finish)
+    }
+
+    fn execute_content<T>(
+        &self,
+        route: Route,
+        body: Option<Vec<u8>>,
+        content_type: &str,
+        finish: impl FnOnce(&mut Response<ureq::Body>) -> Result<T, RestError>,
+    ) -> Result<T, RestError> {
         // Keep one in-flight request through response processing. A 429 can
         // carry its global limit in the body rather than the headers.
         // try_lock provides backpressure without a queue or a sleeping waiter.
@@ -226,7 +242,7 @@ impl RestClient {
         let mut response = match body {
             Some(body) => self.agent.run(
                 request
-                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::CONTENT_TYPE, content_type)
                     .body(body)
                     .map_err(|_| RestError::Transport)?,
             ),
@@ -410,6 +426,8 @@ pub struct Message {
     pub channel_id: ChannelId,
     pub author: User,
     pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

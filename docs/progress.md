@@ -14,13 +14,13 @@ Live verification is tracked separately.
 - [x] Deferred replies and original-message and follow-up operations
 - [x] REST rate-limit handling, channel message pagination, and text writes
 - [x] Guild member reads and nicknames, role assignments, and role management
+- [x] Bounded channel-message attachment uploads and attachment metadata
 - [x] Installation contexts, OAuth2 with PKCE, token refresh, and profile reads
 - [x] Gateway shard selection, Identify quotas, heartbeat, bounded Resume, proxy support, and zlib-stream compression
 - [x] Linux tests, lint, release builds, rustdoc, and dependency checks
 
 ### Remaining implementation
 
-- [ ] Add attachment uploads to the message API
 - [ ] Add Discord user and message context-menu commands
 - [ ] Expand typed Gateway dispatch coverage and add zstd-stream compression
 - [ ] Provide a runnable example that registers and handles a deferred slash command
@@ -106,7 +106,7 @@ Channel message pages support before, after, and around cursors. Text sends,
 edits, and deletes use the existing rate-limit coordinator. Sends can opt into
 Discord's nonce deduplication, and sends and edits disable mention parsing.
 Loopback tests verified pagination order, write payloads, identity checks, and
-delete status handling. Attachments and live write checks remain open.
+delete status handling. Live write checks remain open.
 
 At the `7039b97` baseline plus these changes,
 `cargo test --all-features --locked` (39 tests) and
@@ -126,6 +126,19 @@ and permission precision. Live guild operations require the test app.
 `cargo test --all-features --locked` (54 tests) and all-feature Clippy were
 green on Rust 1.85 and stable. The REST-only feature check, all-feature
 release build, formatting, and rustdoc passed on Rust 1.85.
+
+### Channel message attachment uploads
+
+The REST client sends bounded multipart uploads with Discord's
+`payload_json` and indexed file parts. Callers provide bytes directly;
+the filename is validated before serialization. Returned attachment metadata
+omits signed download URLs in debug output. Loopback tests verify the exact
+HTTP request, binary payload, response decoding, unsafe filename rejection,
+and the upload cap. Live file uploads remain unverified.
+
+`cargo test --all-features --locked` (56 tests) and all-feature Clippy passed
+on Rust 1.85 and stable. The REST-only feature check, all-feature release
+build, formatting, and rustdoc passed on Rust 1.85.
 
 ## Phase 04 — Application command management and dispatch
 

@@ -22,8 +22,8 @@ pub use application::Application;
 pub use credentials::{BotToken, InteractionPublicKey};
 pub use error::{Error, Result};
 pub use id::{
-    ApplicationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, RoleId, Snowflake,
-    UserId,
+    ApplicationId, AttachmentId, ChannelId, CommandId, GuildId, InteractionId, MessageId, RoleId,
+    Snowflake, UserId,
 };
 
 /// Discord REST API version targeted by Talos.

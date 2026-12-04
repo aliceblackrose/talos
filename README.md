@@ -9,10 +9,10 @@ loaded credentials.
 | Area | Current status |
 | --- | --- |
 | Interactions | Signed slash commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
-| REST and OAuth2 | Global and guild command management, channel message pagination and text writes, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
+| REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream transport compression, and typed message-create events. |
-| Verification | 54 all-feature tests pass on Linux. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
-| Remaining | Attachment uploads, context-menu commands, additional Gateway event types, non-Linux verification, and release preparation. |
+| Verification | 56 all-feature tests pass on Linux. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
+| Remaining | Context-menu commands, additional Gateway event types, non-Linux verification, and release preparation. |
 
 See the [completion checklist](docs/progress.md#completion-checklist) and
 [verification record](docs/progress.md#transport-verification).
@@ -131,6 +131,8 @@ Use `MessagePage` to list channel messages with a before, after, or around
 cursor. Text sends and edits disable mention parsing. A `MessageDraft` can
 carry a stable nonce so Discord can deduplicate an intended send within its
 nonce window.
+Use `AttachmentUpload` and `send_message_with_attachments` to upload file
+bytes, with or without accompanying text.
 
 Share a single `RestClient` for a bot token so its callers share observed
 rate limits. A rate-limited call returns its cooldown. After a timeout or

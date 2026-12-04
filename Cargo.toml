@@ -12,7 +12,7 @@ gateway = ["rest", "dep:async-io", "dep:async-native-tls", "dep:async-net", "dep
 interactions = ["dep:ed25519-compact", "dep:serde_json", "serde_json/raw_value"]
 interaction-webhooks = ["interactions", "rest", "dep:curl"]
 oauth2 = ["rest", "dep:base64", "dep:getrandom", "dep:sha2", "dep:url"]
-rest = ["dep:serde_json", "dep:ureq"]
+rest = ["dep:getrandom", "dep:serde_json", "dep:ureq"]
 
 [dependencies]
 async-io = { version = "2.6", optional = true }

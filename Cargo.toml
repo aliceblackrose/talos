@@ -34,3 +34,12 @@ url = { version = "2.5", optional = true }
 
 [dev-dependencies]
 serde_json = "1.0"
+tiny_http = "0.12"
+
+[[example]]
+name = "discord_smoke"
+required-features = ["interaction-webhooks"]
+
+[[example]]
+name = "gateway_smoke"
+required-features = ["gateway"]

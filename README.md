@@ -11,10 +11,12 @@ loaded credentials.
 | Interactions | Signed slash and context-menu commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream compression, and typed message, channel, member, and role events. |
-| Verification | 59 all-feature tests pass on Linux. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
-| Remaining | zstd-stream compression, non-Linux verification, an end-to-end example, and release preparation. |
+| Verification | 59 library tests and one HTTP adapter example test pass on Linux. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
+| Remaining | zstd-stream compression, live Discord and OAuth2 verification, non-Linux verification, and release preparation. |
 
-See the [completion checklist](docs/progress.md#completion-checklist) and
+The project is **70% complete** against the
+[completion checklist](docs/progress.md#completion-checklist). See the
+[test-guild example](docs/discord-smoke.md) and
 [verification record](docs/progress.md#transport-verification).
 
 ## Discord transports

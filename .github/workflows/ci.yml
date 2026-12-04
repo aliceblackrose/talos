@@ -45,6 +45,8 @@ jobs:
         run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - name: Tests
         run: cargo test --all-features --locked
+      - name: Interaction adapter example
+        run: cargo test --example discord_smoke --features interaction-webhooks --locked
       - name: Default feature tests
         run: cargo test --no-default-features --locked
       - name: Release build

@@ -1,5 +1,9 @@
 # Progress ledger
 
+As of December 4, 2026, Talos is **70% complete** against the checklist
+below. 14 of 20 completion items are checked. Each item counts equally,
+including live verification, platform checks, and release preparation.
+
 ## Completion checklist
 
 Checked items are implemented and verified on Linux at the current checkpoint.
@@ -19,12 +23,12 @@ Live verification is tracked separately.
 - [x] Installation contexts, OAuth2 with PKCE, token refresh, and profile reads
 - [x] Gateway shard selection, Identify quotas, heartbeat, bounded Resume, proxy support, and zlib-stream compression
 - [x] Typed Gateway message creation and deletion, channel, guild member, and guild role dispatches
+- [x] Runnable test-guild example for signed delivery, a deferred slash reply, and a follow-up
 - [x] Linux tests, lint, release builds, rustdoc, and dependency checks
 
 ### Remaining implementation
 
 - [ ] Add zstd-stream compression with a decoder that supports an open frame, Rust 1.85, and the dependency license policy
-- [ ] Provide a runnable example that registers and handles a deferred slash command
 
 ### Verification and release
 

@@ -45,6 +45,9 @@
   response cap. Resource reads check the returned IDs. Command requests support
   global and guild scopes, validate response identity and scope, and model
   option trees and choices. POST can replace a command of the same name.
+  Channel messages support cursor-based reads and text writes. The client
+  disables mentions on writes and can opt in to Discord's send deduplication
+  with a nonce.
   The client coordinates observed Discord bucket and global cooldowns
   with one request in flight. Overlapping calls receive `Busy` and callers
   decide when to retry. Coordination is local to the client. Missing or invalid

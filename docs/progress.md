@@ -67,6 +67,21 @@ Seven tests cover HTTP routes and JSON, response identity and size limits,
 redirects, overlapping requests, and route and global cooldowns. Additional
 resource endpoints and response lifecycle operations remain open.
 
+### Channel message operations
+
+Channel message pages support before, after, and around cursors. Text sends,
+edits, and deletes use the existing rate-limit coordinator. Sends can opt into
+Discord's nonce deduplication, and sends and edits disable mention parsing.
+Loopback tests verified pagination order, write payloads, identity checks, and
+delete status handling. Attachments and live write checks remain open.
+
+At the `7039b97` baseline plus these changes,
+`cargo test --all-features --locked` (39 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings`
+passed locally on Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0
+also passed `cargo fmt --all -- --check`, `cargo check --features rest
+--locked`, the all-features release build, and warning-free rustdoc.
+
 ## Phase 04 — Application command management and dispatch
 
 REST can list, get, create, update and delete global and guild commands.

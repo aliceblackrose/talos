@@ -9,7 +9,7 @@ loaded credentials.
 | Cargo feature | Current API |
 | --- | --- |
 | `interactions` | Verify and dispatch signed slash commands, autocomplete, buttons, selects, and text-input modals |
-| `rest` | Bot-authenticated resource reads, global and guild command management, and Gateway discovery |
+| `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
 | `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat and Resume. Enables `rest`. |
 
@@ -97,6 +97,11 @@ register a guild command. The same scope selects which commands to list,
 read, update, or delete. `ChatInputCommand::with_options` supports parameters,
 subcommands, choices, and autocomplete. Updating a command with an empty
 options list clears its previous options.
+
+Use `MessagePage` to list channel messages with a before, after, or around
+cursor. Text sends and edits disable mention parsing. A `MessageDraft` can
+carry a stable nonce so Discord can deduplicate an intended send within its
+nonce window.
 
 Share a single `RestClient` for a bot token so its callers share observed
 rate limits. A rate-limited call returns its cooldown. After a timeout or

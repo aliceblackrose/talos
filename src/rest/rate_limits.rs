@@ -20,6 +20,10 @@ enum RouteKind {
     Channel,
     Guild,
     Message,
+    ListMessages,
+    CreateMessage,
+    UpdateMessage,
+    DeleteMessage,
     Commands {
         guild: bool,
         operation: CommandRoute,
@@ -50,6 +54,10 @@ fn classify(route: Route) -> (RouteKind, Major) {
         Route::Channel(id) => (RouteKind::Channel, Major::Channel(id)),
         Route::Guild(id) => (RouteKind::Guild, Major::Guild(id)),
         Route::Message(id, _) => (RouteKind::Message, Major::Channel(id)),
+        Route::ListMessages(id, _) => (RouteKind::ListMessages, Major::Channel(id)),
+        Route::CreateMessage(id) => (RouteKind::CreateMessage, Major::Channel(id)),
+        Route::UpdateMessage(id, _) => (RouteKind::UpdateMessage, Major::Channel(id)),
+        Route::DeleteMessage(id, _) => (RouteKind::DeleteMessage, Major::Channel(id)),
         Route::Commands(_, scope, operation) => {
             let major = scope.guild_id().map_or(Major::None, Major::Guild);
             let operation = match operation {

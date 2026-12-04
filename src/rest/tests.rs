@@ -320,6 +320,110 @@ fn global_command_availability_uses_discord_numeric_contexts() {
 }
 
 #[test]
+fn channel_messages_paginate_and_support_safe_text_writes() {
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "GET /api/v10/channels/10/messages?limit=2&before=12 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"[{"id":"11","channel_id":"10","author":{"id":"20","username":"fixture"},"content":"later"},
+                {"id":"10","channel_id":"10","author":{"id":"20","username":"fixture"},"content":"earlier"}]"#,
+        },
+        Reply {
+            request_line: "POST /api/v10/channels/10/messages HTTP/1.1",
+            request_json: Some(
+                json!({"content":"@everyone fixture","allowed_mentions":{"parse":[]},"nonce":"fixture-1","enforce_nonce":true}),
+            ),
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"12","channel_id":"10","author":{"id":"20","username":"fixture"},"content":"@everyone fixture"}"#,
+        },
+        Reply {
+            request_line: "PATCH /api/v10/channels/10/messages/12 HTTP/1.1",
+            request_json: Some(json!({"content":"edited","allowed_mentions":{"parse":[]}})),
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"12","channel_id":"10","author":{"id":"20","username":"fixture"},"content":"edited"}"#,
+        },
+        Reply {
+            request_line: "DELETE /api/v10/channels/10/messages/12 HTTP/1.1",
+            request_json: None,
+            status: "204 No Content",
+            headers: "",
+            body: "",
+        },
+    ]);
+    let channel = ChannelId::new(10).unwrap();
+    let id = MessageId::new(12).unwrap();
+    let page = MessagePage::new(2)
+        .unwrap()
+        .with_cursor(MessageCursor::Before(id));
+    let messages = client.messages(channel, page).unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| message.id.get())
+            .collect::<Vec<_>>(),
+        [11, 10]
+    );
+    let draft = MessageDraft::new("@everyone fixture")
+        .unwrap()
+        .with_nonce("fixture-1")
+        .unwrap();
+    assert_eq!(client.send_message(channel, &draft).unwrap().id, id);
+    assert_eq!(
+        client.edit_message(channel, id, "edited").unwrap().content,
+        "edited"
+    );
+    assert_eq!(client.delete_message(channel, id), Ok(()));
+    server.join().unwrap();
+}
+
+#[test]
+fn message_requests_reject_invalid_input_and_response_identity() {
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "GET /api/v10/channels/10/messages?limit=50 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"[{"id":"12","channel_id":"11","author":{"id":"20","username":"fixture"},"content":"wrong channel"}]"#,
+        },
+        Reply {
+            request_line: "PATCH /api/v10/channels/10/messages/12 HTTP/1.1",
+            request_json: Some(json!({"content":"edited","allowed_mentions":{"parse":[]}})),
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"13","channel_id":"10","author":{"id":"20","username":"fixture"},"content":"Wrong ID"}"#,
+        },
+    ]);
+    let channel = ChannelId::new(10).unwrap();
+    let id = MessageId::new(12).unwrap();
+    assert_eq!(MessagePage::new(0), Err(RestError::InvalidMessage));
+    assert_eq!(MessagePage::new(101), Err(RestError::InvalidMessage));
+    assert_eq!(
+        MessageDraft::new("text")
+            .unwrap()
+            .with_nonce("a".repeat(26)),
+        Err(RestError::InvalidMessage)
+    );
+    assert_eq!(
+        client.edit_message(channel, id, ""),
+        Err(RestError::InvalidMessage)
+    );
+    assert_eq!(
+        client.messages(channel, MessagePage::default()),
+        Err(RestError::IdentityMismatch)
+    );
+    assert_eq!(
+        client.edit_message(channel, id, "edited"),
+        Err(RestError::IdentityMismatch)
+    );
+    server.join().unwrap();
+}
+
+#[test]
 fn resource_errors_and_redirects_do_not_include_discord_response_text() {
     let (client, server) = fixture(vec![
         Reply {

@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use ureq::http::StatusCode;
 
 use crate::{
     ApplicationId, CommandId, GuildId,
@@ -9,7 +8,7 @@ use crate::{
     installation::{InstallationContext, InteractionSurface},
 };
 
-use super::{RestClient, RestError, Route, check_identity, decode_body};
+use super::{RestClient, RestError, Route, check_identity, decode_body, expect_no_content};
 
 const CHAT_INPUT: u8 = 1;
 const MAX_OPTIONS: usize = 25;
@@ -122,13 +121,7 @@ impl RestClient {
         self.execute(
             self.command_route(scope, CommandOperation::Delete(id)),
             None,
-            |response| {
-                if response.status() == StatusCode::NO_CONTENT {
-                    Ok(())
-                } else {
-                    Err(RestError::InvalidResponse)
-                }
-            },
+            expect_no_content,
         )
     }
 

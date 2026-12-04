@@ -1,6 +1,7 @@
 //! Bot-authenticated Discord REST v10 and per-client rate-limit coordination.
 
 mod commands;
+mod messages;
 mod rate_limits;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ use commands::CommandOperation;
 pub use commands::{
     ChatInputCommand, Command, CommandOptionDefinition, CommandScope, RegisteredCommandOption,
 };
+pub use messages::{MessageCursor, MessageDraft, MessagePage};
 use rate_limits::RateLimits;
 
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
@@ -44,6 +46,7 @@ pub enum RestError {
     Busy,
     InvalidCredential,
     InvalidCommand,
+    InvalidMessage,
     Timeout,
     Transport,
     StateUnavailable,
@@ -66,6 +69,9 @@ impl fmt::Display for RestError {
             Self::Busy => f.write_str("another request is running on this REST client"),
             Self::InvalidCredential => f.write_str("invalid bot authorization header"),
             Self::InvalidCommand => f.write_str("invalid Discord chat input command definition"),
+            Self::InvalidMessage => {
+                f.write_str("invalid Discord message text, nonce, or page size")
+            }
             Self::Timeout => f.write_str("Discord REST request timed out"),
             Self::Transport => f.write_str("Discord REST transport failed"),
             Self::StateUnavailable => f.write_str("Discord REST rate-limit state is unavailable"),
@@ -270,6 +276,14 @@ pub(crate) fn decode_body<T: DeserializeOwned>(body: &mut ureq::Body) -> Result<
     serde_json::from_slice(&bytes).map_err(|_| RestError::InvalidResponse)
 }
 
+fn expect_no_content(response: &mut Response<ureq::Body>) -> Result<(), RestError> {
+    if response.status() == ureq::http::StatusCode::NO_CONTENT {
+        Ok(())
+    } else {
+        Err(RestError::InvalidResponse)
+    }
+}
+
 pub(crate) fn request_error(error: ureq::Error) -> RestError {
     match error {
         ureq::Error::Timeout(_) => RestError::Timeout,
@@ -301,6 +315,10 @@ enum Route {
     Channel(ChannelId),
     Guild(GuildId),
     Message(ChannelId, MessageId),
+    ListMessages(ChannelId, MessagePage),
+    CreateMessage(ChannelId),
+    UpdateMessage(ChannelId, MessageId),
+    DeleteMessage(ChannelId, MessageId),
     Commands(ApplicationId, CommandScope, CommandOperation),
     GatewayBot,
 }
@@ -311,6 +329,9 @@ impl Route {
             Self::Commands(_, _, CommandOperation::Create) => Method::POST,
             Self::Commands(_, _, CommandOperation::Update(_)) => Method::PATCH,
             Self::Commands(_, _, CommandOperation::Delete(_)) => Method::DELETE,
+            Self::CreateMessage(_) => Method::POST,
+            Self::UpdateMessage(_, _) => Method::PATCH,
+            Self::DeleteMessage(_, _) => Method::DELETE,
             _ => Method::GET,
         }
     }
@@ -321,7 +342,13 @@ impl Route {
             Self::User(id) => format!("/users/{id}"),
             Self::Channel(id) => format!("/channels/{id}"),
             Self::Guild(id) => format!("/guilds/{id}"),
-            Self::Message(channel, id) => format!("/channels/{channel}/messages/{id}"),
+            Self::Message(channel, id)
+            | Self::UpdateMessage(channel, id)
+            | Self::DeleteMessage(channel, id) => {
+                format!("/channels/{channel}/messages/{id}")
+            }
+            Self::ListMessages(channel, page) => page.path(channel),
+            Self::CreateMessage(channel) => format!("/channels/{channel}/messages"),
             Self::Commands(id, scope, operation) => operation.path(id, scope),
             Self::GatewayBot => "/gateway/bot".into(),
         }

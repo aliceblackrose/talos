@@ -1,5 +1,6 @@
 //! Bot-authenticated Discord REST v10 and per-client rate-limit coordination.
 
+mod commands;
 mod rate_limits;
 #[cfg(test)]
 mod tests;
@@ -10,16 +11,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use ureq::{
     Agent,
-    http::{HeaderValue, header},
+    http::{HeaderValue, Method, Request, Response, header},
     tls::{RootCerts, TlsConfig, TlsProvider},
 };
 
 use crate::{
-    API_VERSION, Application, ApplicationId, BotToken, ChannelId, CommandId, GuildId, MessageId,
-    UserId,
+    API_VERSION, Application, ApplicationId, BotToken, ChannelId, GuildId, MessageId, UserId,
+};
+use commands::CommandOperation;
+pub use commands::{
+    ChatInputCommand, Command, CommandOptionDefinition, CommandScope, RegisteredCommandOption,
 };
 use rate_limits::RateLimits;
 
@@ -61,7 +65,7 @@ impl fmt::Display for RestError {
         match self {
             Self::Busy => f.write_str("another request is running on this REST client"),
             Self::InvalidCredential => f.write_str("invalid bot authorization header"),
-            Self::InvalidCommand => f.write_str("invalid chat input command name or description"),
+            Self::InvalidCommand => f.write_str("invalid Discord chat input command definition"),
             Self::Timeout => f.write_str("Discord REST request timed out"),
             Self::Transport => f.write_str("Discord REST transport failed"),
             Self::StateUnavailable => f.write_str("Discord REST rate-limit state is unavailable"),
@@ -181,28 +185,6 @@ impl RestClient {
         Ok(message)
     }
 
-    pub fn global_commands(&self) -> Result<Vec<Command>, RestError> {
-        let commands: Vec<Command> = self.get(Route::ListCommands(self.application_id))?;
-        check_identity(
-            commands
-                .iter()
-                .all(|command| command.application_id == self.application_id),
-        )?;
-        Ok(commands)
-    }
-
-    /// Creates or replaces a global chat input command of the same name.
-    pub fn create_global_command(&self, command: &ChatInputCommand) -> Result<Command, RestError> {
-        let created: Command =
-            self.execute(Route::CreateCommand(self.application_id), Some(command))?;
-        check_identity(
-            created.application_id == self.application_id
-                && created.name == command.name
-                && created.kind == 1,
-        )?;
-        Ok(created)
-    }
-
     pub fn gateway_bot(&self) -> Result<GatewayBot, RestError> {
         self.get(Route::GatewayBot)
     }
@@ -217,13 +199,14 @@ impl RestClient {
     }
 
     fn get<T: DeserializeOwned>(&self, route: Route) -> Result<T, RestError> {
-        self.execute(route, None)
+        self.execute(route, None, |response| decode_body(response.body_mut()))
     }
 
-    fn execute<T: DeserializeOwned>(
+    fn execute<T>(
         &self,
         route: Route,
-        body: Option<&ChatInputCommand>,
+        body: Option<Vec<u8>>,
+        finish: impl FnOnce(&mut Response<ureq::Body>) -> Result<T, RestError>,
     ) -> Result<T, RestError> {
         // Keep one in-flight request through response processing. A 429 can
         // carry its global limit in the body rather than the headers.
@@ -234,17 +217,20 @@ impl RestClient {
         })?;
         limits.check(route, Instant::now())?;
         let url = format!("{}{}", self.base, route.path());
+        let request = Request::builder()
+            .method(route.method())
+            .uri(url)
+            .header(header::AUTHORIZATION, &self.authorization);
         let mut response = match body {
-            Some(body) => self
-                .agent
-                .post(&url)
-                .header(header::AUTHORIZATION, &self.authorization)
-                .send_json(body),
+            Some(body) => self.agent.run(
+                request
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body)
+                    .map_err(|_| RestError::Transport)?,
+            ),
             None => self
                 .agent
-                .get(&url)
-                .header(header::AUTHORIZATION, &self.authorization)
-                .call(),
+                .run(request.body(()).map_err(|_| RestError::Transport)?),
         }
         .map_err(request_error)?;
 
@@ -268,7 +254,7 @@ impl RestClient {
                 discord_code,
             });
         }
-        decode_body(response.body_mut())
+        finish(&mut response)
     }
 }
 
@@ -312,12 +298,20 @@ enum Route {
     Channel(ChannelId),
     Guild(GuildId),
     Message(ChannelId, MessageId),
-    ListCommands(ApplicationId),
-    CreateCommand(ApplicationId),
+    Commands(ApplicationId, CommandScope, CommandOperation),
     GatewayBot,
 }
 
 impl Route {
+    fn method(self) -> Method {
+        match self {
+            Self::Commands(_, _, CommandOperation::Create) => Method::POST,
+            Self::Commands(_, _, CommandOperation::Update(_)) => Method::PATCH,
+            Self::Commands(_, _, CommandOperation::Delete(_)) => Method::DELETE,
+            _ => Method::GET,
+        }
+    }
+
     fn path(self) -> String {
         match self {
             Self::Application => "/applications/@me".into(),
@@ -325,9 +319,7 @@ impl Route {
             Self::Channel(id) => format!("/channels/{id}"),
             Self::Guild(id) => format!("/guilds/{id}"),
             Self::Message(channel, id) => format!("/channels/{channel}/messages/{id}"),
-            Self::ListCommands(id) | Self::CreateCommand(id) => {
-                format!("/applications/{id}/commands")
-            }
+            Self::Commands(id, scope, operation) => operation.path(id, scope),
             Self::GatewayBot => "/gateway/bot".into(),
         }
     }
@@ -372,46 +364,6 @@ pub struct Message {
     pub channel_id: ChannelId,
     pub author: User,
     pub content: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[non_exhaustive]
-pub struct Command {
-    pub id: CommandId,
-    pub application_id: ApplicationId,
-    pub name: String,
-    pub description: String,
-    #[serde(rename = "type")]
-    pub kind: u8,
-}
-
-/// Registration data for a global chat input command without options.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ChatInputCommand {
-    #[serde(rename = "type")]
-    kind: u8,
-    name: String,
-    description: String,
-}
-
-impl ChatInputCommand {
-    pub fn new(name: impl Into<String>, description: impl Into<String>) -> Result<Self, RestError> {
-        let name = name.into();
-        let description = description.into();
-        // Discord also accepts Unicode names. The server checks its full
-        // character grammar and returns a typed HTTP error on rejection.
-        if !(1..=32).contains(&name.chars().count())
-            || !(1..=100).contains(&description.chars().count())
-            || name.chars().any(char::is_whitespace)
-        {
-            return Err(RestError::InvalidCommand);
-        }
-        Ok(Self {
-            kind: 1,
-            name,
-            description,
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

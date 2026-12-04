@@ -59,14 +59,35 @@ text callbacks. Five tests cover signed requests, malformed and tampered
 payloads, timestamp and body limits, invalid keys, and response serialization.
 Hosting and verifying an endpoint in Discord's Developer Portal remain open.
 
-## Phases 03, 04 and 08 — Initial REST, commands and resource reads
+## Phases 03 and 08 — Initial REST and resource reads
 
 The `rest` feature implements application, user, channel, guild and message
 reads, global command listing and registration, and bot Gateway discovery.
 Seven tests cover HTTP routes and JSON, response identity and size limits,
-redirects, overlapping requests, and route and global cooldowns. Command
-options, guild command management, additional resource endpoints and response
-lifecycle operations remain open.
+redirects, overlapping requests, and route and global cooldowns. Additional
+resource endpoints and response lifecycle operations remain open.
+
+## Phase 04 — Application command management and dispatch
+
+REST can list, get, create, update and delete global and guild commands.
+Slash command definitions support typed options, nested subcommands, static
+choices and autocomplete. The dispatcher verifies signed requests before
+routing slash commands and autocomplete by command ID. Loopback HTTP verifies
+request methods, paths, update and delete bodies, and response scope and IDs.
+Signed fixtures cover dispatch, rejected requests, invalid autocomplete focus
+and suggestion limits. Context-menu commands and live application checks remain
+open.
+
+At the `866758e` baseline plus these changes, `cargo fmt --all -- --check`,
+`cargo clippy --all-targets --all-features --locked -- -D warnings`,
+`cargo test --all-features --locked` (29 tests), and
+`cargo test --no-default-features --locked` passed locally. Rust 1.85.0
+also passed `cargo check --features rest --locked`,
+`cargo check --features interactions --locked`,
+`cargo build --release --all-features --locked`, and
+`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+Stable 1.100.1 passed all-feature Clippy, tests, and
+`cargo +stable deny --all-features --locked check advisories licenses sources`.
 
 ## Phase 09 — Initial Gateway
 

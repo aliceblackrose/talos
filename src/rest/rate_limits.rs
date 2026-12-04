@@ -6,7 +6,7 @@ use std::{
 use serde::Deserialize;
 use ureq::http::HeaderMap;
 
-use super::{RateLimitScope, RestError, Route};
+use super::{CommandOperation, RateLimitScope, RestError, Route};
 use crate::{ChannelId, GuildId};
 
 const MAX_ACTIVE_LIMITS: usize = 2048;
@@ -20,9 +20,20 @@ enum RouteKind {
     Channel,
     Guild,
     Message,
-    ListCommands,
-    CreateCommand,
+    Commands {
+        guild: bool,
+        operation: CommandRoute,
+    },
     GatewayBot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum CommandRoute {
+    List,
+    Create,
+    Get,
+    Update,
+    Delete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,8 +50,23 @@ fn classify(route: Route) -> (RouteKind, Major) {
         Route::Channel(id) => (RouteKind::Channel, Major::Channel(id)),
         Route::Guild(id) => (RouteKind::Guild, Major::Guild(id)),
         Route::Message(id, _) => (RouteKind::Message, Major::Channel(id)),
-        Route::ListCommands(_) => (RouteKind::ListCommands, Major::None),
-        Route::CreateCommand(_) => (RouteKind::CreateCommand, Major::None),
+        Route::Commands(_, scope, operation) => {
+            let major = scope.guild_id().map_or(Major::None, Major::Guild);
+            let operation = match operation {
+                CommandOperation::List => CommandRoute::List,
+                CommandOperation::Create => CommandRoute::Create,
+                CommandOperation::Get(_) => CommandRoute::Get,
+                CommandOperation::Update(_) => CommandRoute::Update,
+                CommandOperation::Delete(_) => CommandRoute::Delete,
+            };
+            (
+                RouteKind::Commands {
+                    guild: scope.guild_id().is_some(),
+                    operation,
+                },
+                major,
+            )
+        }
         Route::GatewayBot => (RouteKind::GatewayBot, Major::None),
     }
 }

@@ -9,8 +9,14 @@ use ed25519_compact::{PublicKey, Signature};
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::value::RawValue;
 
-use crate::{Application, ApplicationId, CommandId, InteractionId, credentials::decode_hex};
+use crate::{
+    Application, ApplicationId, CommandId, InteractionId,
+    commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_name},
+    credentials::decode_hex,
+};
 
+mod dispatch;
+pub use dispatch::CommandDispatcher;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +37,9 @@ pub enum InteractionError {
     ApplicationMismatch,
     UnsupportedInteraction,
     InvalidContent,
+    InvalidChoices,
+    HandlerNotFound,
+    DuplicateHandler,
 }
 
 impl InteractionError {
@@ -39,8 +48,13 @@ impl InteractionError {
         match self {
             Self::BodyTooLarge => 413,
             Self::InvalidSignature | Self::ExpiredSignature | Self::ApplicationMismatch => 401,
-            Self::InvalidPayload | Self::UnsupportedInteraction => 400,
-            Self::MissingKey | Self::InvalidKey | Self::InvalidClock | Self::InvalidContent => 500,
+            Self::InvalidPayload | Self::UnsupportedInteraction | Self::HandlerNotFound => 400,
+            Self::MissingKey
+            | Self::InvalidKey
+            | Self::InvalidClock
+            | Self::InvalidContent
+            | Self::InvalidChoices
+            | Self::DuplicateHandler => 500,
         }
     }
 }
@@ -58,6 +72,9 @@ impl fmt::Display for InteractionError {
             Self::ApplicationMismatch => "interaction belongs to another application",
             Self::UnsupportedInteraction => "unsupported interaction type",
             Self::InvalidContent => "response content must contain 1 to 2000 characters",
+            Self::InvalidChoices => "invalid autocomplete suggestions for the focused option",
+            Self::HandlerNotFound => "no handler is registered for the interaction",
+            Self::DuplicateHandler => "a handler is already registered for the interaction",
         })
     }
 }
@@ -70,6 +87,7 @@ impl std::error::Error for InteractionError {}
 pub enum Interaction {
     Ping,
     Command(ApplicationCommand),
+    Autocomplete(Autocomplete),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +106,8 @@ pub struct CommandOption {
     #[serde(rename = "type")]
     pub kind: u8,
     pub value: Option<serde_json::Value>,
+    #[serde(default)]
+    pub focused: bool,
     #[serde(default)]
     pub options: Vec<Self>,
 }
@@ -173,7 +193,7 @@ impl InteractionVerifier {
         }
         match payload.kind {
             1 => Ok(Interaction::Ping),
-            2 => {
+            2 | 4 => {
                 let interaction_id = payload.id.ok_or(InteractionError::InvalidPayload)?;
                 let command: WireCommand = serde_json::from_str(
                     payload.data.ok_or(InteractionError::InvalidPayload)?.get(),
@@ -182,15 +202,19 @@ impl InteractionVerifier {
                 if command.kind != 1 {
                     return Err(InteractionError::UnsupportedInteraction);
                 }
-                if !(1..=32).contains(&command.name.chars().count()) {
+                if !valid_name(&command.name) {
                     return Err(InteractionError::InvalidPayload);
                 }
-                Ok(Interaction::Command(ApplicationCommand {
+                let command = ApplicationCommand {
                     interaction_id,
                     command_id: command.id,
                     name: command.name,
                     options: command.options,
-                }))
+                };
+                if payload.kind == 4 {
+                    return Autocomplete::new(command).map(Interaction::Autocomplete);
+                }
+                Ok(Interaction::Command(command))
             }
             _ => Err(InteractionError::UnsupportedInteraction),
         }
@@ -216,6 +240,79 @@ struct WireCommand {
     #[serde(default)]
     options: Vec<CommandOption>,
 }
+
+/// A verified partial invocation with exactly one focused option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Autocomplete {
+    command: ApplicationCommand,
+    focused: CommandOption,
+    choice_kind: CommandOptionKind,
+}
+
+impl Autocomplete {
+    fn new(command: ApplicationCommand) -> Result<Self, InteractionError> {
+        let mut focused = None;
+        find_focused(&command.options, &mut focused)?;
+        let focused = focused.ok_or(InteractionError::InvalidPayload)?;
+        let value = focused
+            .value
+            .as_ref()
+            .ok_or(InteractionError::InvalidPayload)?;
+        let choice_kind = match focused.kind {
+            3 if value.is_string() => CommandOptionKind::String,
+            4 if value.as_i64().is_some() => CommandOptionKind::Integer,
+            10 if value.is_number() => CommandOptionKind::Number,
+            _ => return Err(InteractionError::InvalidPayload),
+        };
+        let focused = focused.clone();
+        Ok(Self {
+            command,
+            focused,
+            choice_kind,
+        })
+    }
+
+    pub const fn command(&self) -> &ApplicationCommand {
+        &self.command
+    }
+
+    pub const fn focused_option(&self) -> &CommandOption {
+        &self.focused
+    }
+
+    pub fn respond(
+        &self,
+        choices: Vec<CommandChoice>,
+    ) -> Result<InteractionResponse, InteractionError> {
+        if choices.len() > MAX_CHOICES
+            || !choices
+                .iter()
+                .all(|choice| self.choice_kind.accepts_choice(choice))
+        {
+            return Err(InteractionError::InvalidChoices);
+        }
+        Ok(InteractionResponse::Autocomplete(AutocompleteChoices(
+            choices,
+        )))
+    }
+}
+
+fn find_focused<'a>(
+    options: &'a [CommandOption],
+    focused: &mut Option<&'a CommandOption>,
+) -> Result<(), InteractionError> {
+    for option in options {
+        if option.focused && (!option.options.is_empty() || focused.replace(option).is_some()) {
+            return Err(InteractionError::InvalidPayload);
+        }
+        find_focused(&option.options, focused)?;
+    }
+    Ok(())
+}
+
+/// Suggestions whose type and count were checked against the focused option.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutocompleteChoices(Vec<CommandChoice>);
 
 /// A validated text reply with mentions disabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,6 +345,7 @@ impl CommandMessage {
 pub enum InteractionResponse {
     Pong,
     Message(CommandMessage),
+    Autocomplete(AutocompleteChoices),
 }
 
 impl Serialize for InteractionResponse {
@@ -262,6 +360,11 @@ impl Serialize for InteractionResponse {
         #[derive(Serialize)]
         struct AllowedMentions {
             parse: [(); 0],
+        }
+
+        #[derive(Serialize)]
+        struct Suggestions<'a> {
+            choices: &'a [CommandChoice],
         }
 
         match self {
@@ -279,6 +382,17 @@ impl Serialize for InteractionResponse {
                         content: &message.content,
                         flags: if message.ephemeral { 1 << 6 } else { 0 },
                         allowed_mentions: AllowedMentions { parse: [] },
+                    },
+                )?;
+                response.end()
+            }
+            Self::Autocomplete(choices) => {
+                let mut response = serializer.serialize_struct("InteractionResponse", 2)?;
+                response.serialize_field("type", &8)?;
+                response.serialize_field(
+                    "data",
+                    &Suggestions {
+                        choices: &choices.0,
                     },
                 )?;
                 response.end()

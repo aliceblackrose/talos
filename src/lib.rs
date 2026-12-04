@@ -6,6 +6,8 @@ mod credentials;
 mod error;
 mod id;
 
+#[cfg(any(feature = "rest", feature = "interactions"))]
+pub mod commands;
 #[cfg(feature = "gateway")]
 pub mod gateway;
 #[cfg(feature = "interactions")]

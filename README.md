@@ -8,8 +8,8 @@ loaded credentials.
 
 | Cargo feature | Current API |
 | --- | --- |
-| `interactions` | Verify signed HTTP requests, acknowledge PING and reply to slash commands |
-| `rest` | Bot-authenticated application, user, channel, guild and message reads, global command registration, and Gateway discovery |
+| `interactions` | Verify signed HTTP requests, dispatch slash commands by ID, and reply to autocomplete |
+| `rest` | Bot-authenticated resource reads, global and guild command management, and Gateway discovery |
 | `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat and Resume. Enables `rest`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
@@ -64,6 +64,10 @@ Return callbacks as JSON with HTTP 200 within three seconds. Cap the body
 while reading it and use `InteractionError::http_status()` for verification
 failures. Deduplicate deliveries by interaction ID before applying side effects.
 
+Use `CommandDispatcher` to verify and route requests in one call. Register
+handlers at startup with the IDs returned by Discord. Register autocomplete
+handlers separately for commands that declare autocomplete options.
+
 ### REST and Gateway
 
 Enable `rest` to register the command with a bot token. Calls are synchronous.
@@ -78,6 +82,12 @@ fn register_ping() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+Use `CommandScope::Guild(guild_id)` with `RestClient::create_command` to
+register a guild command. The same scope selects which commands to list,
+read, update, or delete. `ChatInputCommand::with_options` supports parameters,
+subcommands, choices, and autocomplete. Updating a command with an empty
+options list clears its previous options.
 
 Share a single `RestClient` for a bot token so its callers share observed
 rate limits. A rate-limited call returns its cooldown. After a timeout or

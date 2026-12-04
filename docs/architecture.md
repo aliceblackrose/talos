@@ -33,13 +33,15 @@
   timestamp and raw body, then bind the parsed interaction to the configured
   application. The verifier uses a five-minute clock window and a 1 MiB body
   cap. HTTP adapters own header extraction, read limits, the response deadline
-  and delivery deduplication. Initial callbacks support PONG and text replies
-  with mentions disabled. Command options preserve Discord's JSON values.
+  and delivery deduplication. The dispatcher uses Discord command IDs after
+  verification. Initial callbacks support PONG, text replies with mentions
+  disabled, and typed suggestions for a verified autocomplete focus.
 - REST uses `ureq` synchronously with the platform TLS trust store, fixed
   Discord v10 origin, disabled redirects, a 10-second deadline and an 8 MiB
-  response cap. Resource reads check the returned IDs. Registration supports a
-  global chat input command without options and can replace one of the same
-  name. The client coordinates observed Discord bucket and global cooldowns
+  response cap. Resource reads check the returned IDs. Command requests support
+  global and guild scopes, validate response identity and scope, and model
+  option trees and choices. POST can replace a command of the same name.
+  The client coordinates observed Discord bucket and global cooldowns
   with one request in flight. Overlapping calls receive `Busy` and callers
   decide when to retry. Coordination is local to the client. Missing or invalid
   reset timing on an exhausted bucket triggers a 60-second cooldown.
@@ -56,6 +58,7 @@
 
 - [Discord API reference](https://docs.discord.com/developers/reference)
 - [Receiving and responding to interactions](https://docs.discord.com/developers/interactions/receiving-and-responding)
+- [Discord application commands](https://docs.discord.com/developers/interactions/application-commands)
 - [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits)
 - [Discord Gateway](https://docs.discord.com/developers/events/gateway)
 - [Serde custom serialization](https://serde.rs/custom-serialization.html)

@@ -21,6 +21,7 @@ enum RouteKind {
     User,
     Channel,
     Guild,
+    GuildResource(super::guilds::GuildRoute),
     Message,
     ListMessages,
     CreateMessage,
@@ -85,6 +86,10 @@ fn classify(route: Route) -> (RouteKind, Major) {
         Route::User(_) => (RouteKind::User, Major::None),
         Route::Channel(id) => (RouteKind::Channel, Major::Channel(id)),
         Route::Guild(id) => (RouteKind::Guild, Major::Guild(id)),
+        Route::GuildResource(id, operation) => (
+            RouteKind::GuildResource(operation.route()),
+            Major::Guild(id),
+        ),
         Route::Message(id, _) => (RouteKind::Message, Major::Channel(id)),
         Route::ListMessages(id, _) => (RouteKind::ListMessages, Major::Channel(id)),
         Route::CreateMessage(id) => (RouteKind::CreateMessage, Major::Channel(id)),

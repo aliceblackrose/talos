@@ -14,6 +14,129 @@ use crate::{
 
 const TOKEN: &str = "bot-fixture.only";
 
+#[test]
+fn guild_role_management_preserves_permission_precision_and_targets() {
+    use crate::RoleId;
+
+    const ROLE: &str = r#"{"id":"18","name":"Reader","permissions":"18446744073709551616","position":1,"managed":false}"#;
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "POST /api/v10/guilds/10/roles HTTP/1.1",
+            request_json: Some(json!({"name":"Reader","permissions":"18446744073709551616"})),
+            status: "200 OK",
+            headers: "",
+            body: ROLE,
+        },
+        Reply {
+            request_line: "GET /api/v10/guilds/10/roles HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"[{"id":"18","name":"Reader","permissions":"18446744073709551616","position":1,"managed":false}]"#,
+        },
+        Reply {
+            request_line: "PATCH /api/v10/guilds/10/roles/18 HTTP/1.1",
+            request_json: Some(json!({"name":"Guest","permissions":"0"})),
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"18","name":"Guest","permissions":"0","position":1,"managed":false}"#,
+        },
+        Reply {
+            request_line: "DELETE /api/v10/guilds/10/roles/18 HTTP/1.1",
+            request_json: None,
+            status: "204 No Content",
+            headers: "",
+            body: "",
+        },
+    ]);
+    let guild = GuildId::new(10).unwrap();
+    let id = RoleId::new(18).unwrap();
+    let bits = Permissions::try_from("018446744073709551616".to_owned()).unwrap();
+    assert_eq!(bits.as_u64(), None);
+    let role = client
+        .create_guild_role(guild, &RoleDraft::new("Reader", bits.clone()).unwrap())
+        .unwrap();
+    assert_eq!(role.id, id);
+    assert_eq!(role.permissions, bits);
+    assert_eq!(client.guild_roles(guild).unwrap(), vec![role]);
+    assert_eq!(
+        client
+            .edit_guild_role(
+                guild,
+                id,
+                &RoleDraft::new("Guest", Permissions::from_bits(0)).unwrap()
+            )
+            .unwrap()
+            .name,
+        "Guest"
+    );
+    assert_eq!(client.delete_guild_role(guild, id), Ok(()));
+    assert!(Permissions::try_from("-1".to_owned()).is_err());
+    server.join().unwrap();
+}
+
+#[test]
+fn member_management_uses_guild_scoped_routes_and_checks_user_identity() {
+    use crate::RoleId;
+
+    const MEMBER: &str = r#"{"user":{"id":"17","username":"fixture"},"nick":null,"roles":["18"]}"#;
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "GET /api/v10/guilds/10/members?limit=20&after=16 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"[{"user":{"id":"17","username":"fixture"},"nick":"Fixture","roles":[]}]"#,
+        },
+        Reply {
+            request_line: "PUT /api/v10/guilds/10/members/17/roles/18 HTTP/1.1",
+            request_json: None,
+            status: "204 No Content",
+            headers: "",
+            body: "",
+        },
+        Reply {
+            request_line: "PATCH /api/v10/guilds/10/members/17 HTTP/1.1",
+            request_json: Some(json!({"nick":null})),
+            status: "200 OK",
+            headers: "",
+            body: MEMBER,
+        },
+        Reply {
+            request_line: "GET /api/v10/guilds/10/members/16 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: MEMBER,
+        },
+        Reply {
+            request_line: "DELETE /api/v10/guilds/10/members/17/roles/18 HTTP/1.1",
+            request_json: None,
+            status: "204 No Content",
+            headers: "",
+            body: "",
+        },
+    ]);
+    let guild = GuildId::new(10).unwrap();
+    let user = UserId::new(17).unwrap();
+    let after = UserId::new(16).unwrap();
+    let role = RoleId::new(18).unwrap();
+    let page = MemberPage::new(20).unwrap().after(after);
+    assert_eq!(client.guild_members(guild, page).unwrap()[0].user.id, user);
+    assert_eq!(client.grant_member_role(guild, user, role), Ok(()));
+    assert_eq!(
+        client.set_member_nickname(guild, user, None).unwrap().roles,
+        vec![role]
+    );
+    assert_eq!(
+        client.guild_member(guild, after),
+        Err(RestError::IdentityMismatch)
+    );
+    assert_eq!(client.revoke_member_role(guild, user, role), Ok(()));
+    assert_eq!(MemberPage::new(1001), Err(RestError::InvalidGuildChange));
+    server.join().unwrap();
+}
+
 struct Reply {
     request_line: &'static str,
     request_json: Option<Value>,

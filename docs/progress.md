@@ -13,6 +13,7 @@ Live verification is tracked separately.
 - [x] Buttons, select menus, and text-input modals
 - [x] Deferred replies and original-message and follow-up operations
 - [x] REST rate-limit handling, channel message pagination, and text writes
+- [x] Guild member reads and nicknames, role assignments, and role management
 - [x] Installation contexts, OAuth2 with PKCE, token refresh, and profile reads
 - [x] Gateway shard selection, Identify quotas, heartbeat, bounded Resume, proxy support, and zlib-stream compression
 - [x] Linux tests, lint, release builds, rustdoc, and dependency checks
@@ -20,7 +21,6 @@ Live verification is tracked separately.
 ### Remaining implementation
 
 - [ ] Add attachment uploads to the message API
-- [ ] Add guild member and role management to the resource API
 - [ ] Add Discord user and message context-menu commands
 - [ ] Expand typed Gateway dispatch coverage and add zstd-stream compression
 - [ ] Provide a runnable example that registers and handles a deferred slash command
@@ -114,6 +114,18 @@ At the `7039b97` baseline plus these changes,
 passed locally on Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0
 also passed `cargo fmt --all -- --check`, `cargo check --features rest
 --locked`, the all-features release build, and warning-free rustdoc.
+
+### Guild members and roles
+
+Guild member pagination, nickname changes, role assignment and revocation, and
+role listing, creation, editing, and deletion are implemented. Permissions
+retain their decimal representation, including values larger than a 64-bit
+integer. Loopback tests cover the guild-scoped routes, user identity checks,
+and permission precision. Live guild operations require the test app.
+
+`cargo test --all-features --locked` (54 tests) and all-feature Clippy were
+green on Rust 1.85 and stable. The REST-only feature check, all-feature
+release build, formatting, and rustdoc passed on Rust 1.85.
 
 ## Phase 04 — Application command management and dispatch
 

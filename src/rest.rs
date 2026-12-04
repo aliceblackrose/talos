@@ -1,6 +1,7 @@
 //! Bot-authenticated Discord REST v10 and per-client rate-limit coordination.
 
 mod commands;
+mod guilds;
 mod messages;
 mod rate_limits;
 #[cfg(feature = "interaction-webhooks")]
@@ -30,6 +31,8 @@ use commands::CommandOperation;
 pub use commands::{
     ChatInputCommand, Command, CommandOptionDefinition, CommandScope, RegisteredCommandOption,
 };
+use guilds::GuildOperation;
+pub use guilds::{GuildMember, GuildRole, MemberPage, Permissions, RoleDraft};
 pub use messages::{MessageCursor, MessageDraft, MessagePage};
 use rate_limits::RateLimits;
 
@@ -51,6 +54,7 @@ pub enum RestError {
     InvalidCredential,
     InvalidCommand,
     InvalidMessage,
+    InvalidGuildChange,
     Timeout,
     Transport,
     StateUnavailable,
@@ -77,6 +81,7 @@ impl fmt::Display for RestError {
                 f.write_str("invalid Discord message text, nonce, or page size")
             }
             Self::Timeout => f.write_str("Discord REST request timed out"),
+            Self::InvalidGuildChange => f.write_str("invalid Discord guild resource parameters"),
             Self::Transport => f.write_str("Discord REST transport failed"),
             Self::StateUnavailable => f.write_str("Discord REST rate-limit state is unavailable"),
             Self::Http {
@@ -322,6 +327,7 @@ enum Route {
     User(UserId),
     Channel(ChannelId),
     Guild(GuildId),
+    GuildResource(GuildId, GuildOperation),
     Message(ChannelId, MessageId),
     ListMessages(ChannelId, MessagePage),
     CreateMessage(ChannelId),
@@ -340,6 +346,7 @@ impl Route {
             Self::CreateMessage(_) => Method::POST,
             Self::UpdateMessage(_, _) => Method::PATCH,
             Self::DeleteMessage(_, _) => Method::DELETE,
+            Self::GuildResource(_, operation) => operation.method(),
             _ => Method::GET,
         }
     }
@@ -350,6 +357,7 @@ impl Route {
             Self::User(id) => format!("/users/{id}"),
             Self::Channel(id) => format!("/channels/{id}"),
             Self::Guild(id) => format!("/guilds/{id}"),
+            Self::GuildResource(id, operation) => operation.path(id),
             Self::Message(channel, id)
             | Self::UpdateMessage(channel, id)
             | Self::DeleteMessage(channel, id) => {

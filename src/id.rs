@@ -149,6 +149,8 @@ resource_ids!(
     InteractionId,
     /// Discord message ID.
     MessageId,
+    /// Discord role ID.
+    RoleId,
     /// Discord user ID.
     UserId,
 );

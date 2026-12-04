@@ -11,10 +11,10 @@ loaded credentials.
 | Interactions | Signed slash and context-menu commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream compression, and typed message, channel, member, and role events. |
-| Verification | 59 library tests and one HTTP adapter example test pass on Linux. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
-| Remaining | zstd-stream compression, live Discord and OAuth2 verification, non-Linux verification, and release preparation. |
+| Verification | 59 library tests and one HTTP adapter example test pass on Linux. The core suite also passed on Windows and macOS. The connector decoded a live compressed Gateway HELLO, and the crate passed local packaging verification. |
+| Remaining | zstd-stream compression and authenticated Discord and OAuth2 verification. |
 
-The project is **70% complete** against the
+The project is **80% complete** against the
 [completion checklist](docs/progress.md#completion-checklist). See the
 [test-guild example](docs/discord-smoke.md) and
 [verification record](docs/progress.md#transport-verification).
@@ -201,6 +201,9 @@ cargo install cargo-deny --version 0.22.3 --locked
 cargo deny --all-features --locked check advisories licenses sources
 ```
 
-The dependency license allowlist is a proposed policy for this private crate,
-not a license grant for Talos itself. CI runs on Linux; other operating systems
-are not yet verified.
+GitHub Actions runs the core checks on Linux, Windows, and macOS.
+
+## License
+
+Talos is available under either the [MIT License](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option.

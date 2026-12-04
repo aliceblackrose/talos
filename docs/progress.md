@@ -1,13 +1,12 @@
 # Progress ledger
 
-As of December 4, 2026, Talos is **70% complete** against the checklist
-below. 14 of 20 completion items are checked. Each item counts equally,
+As of December 4, 2026, Talos is **80% complete** against the checklist
+below. 16 of 20 completion items are checked. Each item counts equally,
 including live verification, platform checks, and release preparation.
 
 ## Completion checklist
 
-Checked items are implemented and verified on Linux at the current checkpoint.
-Live verification is tracked separately.
+Checked items have supporting implementation or verification evidence below.
 
 ### Implemented
 
@@ -35,8 +34,14 @@ Live verification is tracked separately.
 - [ ] Configure test app credentials securely in Cloud
 - [ ] Run authenticated checks in the designated Discord test guild for command registration, signed delivery, follow-ups, and Gateway Identify and Resume
 - [ ] Verify a live OAuth2 authorization and token refresh with the test app
-- [ ] Run and verify Windows and macOS checks
-- [ ] Confirm the project license and verify packaging before any public crate release
+- [x] Run and verify Windows and macOS checks
+- [x] Confirm the project license and verify local crate packaging
+
+The [cross-platform GitHub Actions run](https://github.com/aliceblackrose/talos/actions/runs/47450166112)
+passed on Linux (Rust 1.85 and stable), Windows (stable), and macOS (stable)
+at `eacc4fc`. This run verified the empty-body role grant fix on macOS.
+`cargo +1.85.0 package --all-features --locked --allow-dirty` packaged and
+verified the crate locally with the MIT and Apache-2.0 license files.
 
 ## Phase 01 — Application core
 
@@ -85,9 +90,8 @@ locked dependencies and isolated environment regression cases.
 ## Exit gates
 
 Pass locked CI and dependency checks, inspect the final diff and record
-results. Linux is the initial verification platform; Windows/macOS are not
-yet verified. The project remains private and unpublished; a distribution
-license and packaging are deferred until release scope is authorized.
+results. See the completion checklist for platform and packaging evidence.
+The crate remains unpublished.
 
 ## Phase 02 — Signed HTTP interactions
 

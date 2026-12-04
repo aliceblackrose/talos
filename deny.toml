@@ -1,5 +1,4 @@
-# Dependency policy for the private, unpublished Talos crate.
-# This does not assign a license to Talos itself.
+# Dependency policy for the unpublished Talos crate.
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]

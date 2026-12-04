@@ -1,0 +1,238 @@
+use async_net::{TcpListener, TcpStream};
+use futures_util::future::join;
+use soketto::handshake::{Server, server::Response};
+
+use super::*;
+use crate::{Application, BotToken};
+
+const TEST_TOKEN: &str = "fixture.only";
+
+fn rest() -> RestClient {
+    RestClient::new(
+        &Application::new(ApplicationId::new(42).unwrap()),
+        BotToken::new(TEST_TOKEN.to_owned()).unwrap(),
+    )
+    .unwrap()
+}
+
+fn gateway(rest: &RestClient) -> Gateway<'_> {
+    Gateway {
+        rest,
+        intents: Intents::GUILDS,
+        initial_host: Some(GatewayHost::parse("wss://gateway.discord.gg").unwrap()),
+        session: None,
+    }
+}
+
+async fn accept(listener: &TcpListener) -> Connection<TcpStream> {
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut server = Server::new(stream);
+    let request = server.receive_request().await.unwrap();
+    assert_eq!(request.path(), "/?v=10&encoding=json");
+    let key = request.key();
+    server
+        .send_response(&Response::Accept {
+            key,
+            protocol: None,
+        })
+        .await
+        .unwrap();
+    let (sender, receiver) = server.into_builder().finish();
+    Connection { sender, receiver }
+}
+
+async fn send(server: &mut Connection<TcpStream>, frame: Value) {
+    socket::send(
+        &mut server.sender,
+        frame,
+        Instant::now() + Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+}
+
+async fn read(server: &mut Connection<TcpStream>) -> Value {
+    let mut buffer = Vec::new();
+    server.receiver.receive_data(&mut buffer).await.unwrap();
+    serde_json::from_slice(&buffer).unwrap()
+}
+
+#[test]
+fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
+    let rest = rest();
+    let mut gateway = gateway(&rest);
+    async_io::block_on(async {
+        before(Instant::now() + Duration::from_secs(5), async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let address = listener.local_addr().unwrap();
+            join(
+                async {
+                    let client = TcpStream::connect(address).await.unwrap();
+                    let mut socket = socket::upgrade(client, "localhost").await.unwrap();
+                    let (_, identify) = gateway.start().unwrap();
+                    let result = gateway.drive(&mut socket, identify, &mut |event| {
+                        assert_eq!(event.name, "READY");
+                        assert_eq!(event.sequence, 1);
+                        assert!(event.data.get("session_id").is_none());
+                        ControlFlow::Continue(())
+                    }).await;
+                    assert_eq!(gateway.finish(result), Err(GatewayError::Reconnect { recovery: Recovery::Resume }));
+                    assert!(gateway.can_resume());
+
+                    let client = TcpStream::connect(address).await.unwrap();
+                    let mut socket = socket::upgrade(client, "localhost").await.unwrap();
+                    let (_, resume) = gateway.start().unwrap();
+                    let mut dispatches = Vec::new();
+                    let result = gateway.drive(&mut socket, resume, &mut |event| {
+                        let stop = event.name == "RESUMED";
+                        dispatches.push((event.name, event.sequence));
+                        if stop { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                    }).await;
+                    assert_eq!(gateway.finish(result), Ok(()));
+                    assert_eq!(dispatches, [("MESSAGE_CREATE".to_owned(), 2), ("RESUMED".to_owned(), 3)]);
+                    assert!(!gateway.can_resume());
+                    assert!(matches!(gateway.start(), Err(GatewayError::IdentifyRequired)));
+                },
+                async {
+                    let mut server = accept(&listener).await;
+                    send(&mut server, json!({"op":10,"d":{"heartbeat_interval":30_000}})).await;
+                    let identify = read(&mut server).await;
+                    assert_eq!(identify["op"], 2);
+                    assert_eq!(identify["d"]["token"], TEST_TOKEN);
+                    assert_eq!(identify["d"]["intents"], 1);
+                    send(&mut server, json!({"op":0,"s":1,"t":"READY","d":{
+                        "application":{"id":"42"},
+                        "resume_gateway_url":"wss://gateway-us-east1-b.discord.gg",
+                        "session_id":"local-session"
+                    }})).await;
+                    send(&mut server, json!({"op":1})).await;
+                    let mut heartbeat = read(&mut server).await;
+                    if heartbeat == json!({"op":1,"d":null}) {
+                        send(&mut server, json!({"op":11})).await;
+                        heartbeat = read(&mut server).await;
+                    }
+                    assert_eq!(heartbeat, json!({"op":1,"d":1}));
+                    send(&mut server, json!({"op":11})).await;
+                    send(&mut server, json!({"op":7})).await;
+
+                    let mut server = accept(&listener).await;
+                    send(&mut server, json!({"op":10,"d":{"heartbeat_interval":30_000}})).await;
+                    assert_eq!(
+                        read(&mut server).await,
+                        json!({"op":6,"d":{"token":TEST_TOKEN,"session_id":"local-session","seq":1}})
+                    );
+                    send(&mut server, json!({"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"content":"fixture"}})).await;
+                    send(&mut server, json!({"op":0,"s":3,"t":"RESUMED","d":{}})).await;
+                    let mut buffer = Vec::new();
+                    loop {
+                        if matches!(server.receiver.receive(&mut buffer).await.unwrap(), soketto::Incoming::Closed(_)) {
+                            break;
+                        }
+                        buffer.clear();
+                    }
+                },
+            ).await;
+        }).await.unwrap();
+    });
+}
+
+#[test]
+fn rejects_untrusted_gateway_urls_and_ready_identity() {
+    for url in [
+        "ws://gateway.discord.gg",
+        "wss://gateway.discord.gg.evil.invalid",
+        "wss://evil.invalid/gateway.discord.gg",
+        "wss://name@gateway.discord.gg",
+        "wss://gateway.discord.gg:8443",
+        "wss://gateway.discord.gg/?encoding=etf",
+        "wss://gateway.discord.gg/#fragment",
+    ] {
+        assert!(
+            matches!(GatewayHost::parse(url), Err(GatewayError::InvalidUrl)),
+            "{url}"
+        );
+    }
+    let rest = rest();
+    let mut gateway = gateway(&rest);
+    let wrong_ready = serde_json::from_value(json!({"op":0,"s":1,"t":"READY","d":{
+        "application":{"id":"43"},
+        "resume_gateway_url":"wss://gateway.discord.gg",
+        "session_id":"local-session"
+    }}))
+    .unwrap();
+    assert!(matches!(
+        gateway.track_dispatch(wrong_ready, &mut None),
+        Err(GatewayError::IdentityMismatch)
+    ));
+    assert!(!gateway.can_resume());
+}
+
+#[test]
+fn a_second_interval_without_ack_fails_and_invalid_session_discards_resume_state() {
+    let now = Instant::now();
+    let interval = Duration::from_secs(41);
+    let mut heartbeat = Heartbeat {
+        interval,
+        due: now,
+        ack_deadline: None,
+    };
+    assert_eq!(heartbeat.schedule(now), Ok(()));
+    assert_eq!(heartbeat.due, now + interval);
+    heartbeat.ack_deadline = Some(now + interval);
+    assert_eq!(
+        heartbeat.schedule(now + interval),
+        Err(GatewayError::HeartbeatTimeout)
+    );
+
+    let rest = rest();
+    let mut gateway = gateway(&rest);
+    gateway.session = Some(Session {
+        id: "fixture-session".into(),
+        host: GatewayHost::parse("wss://gateway.discord.gg").unwrap(),
+        sequence: 4,
+    });
+    assert!(gateway.can_resume());
+    let error = gateway.reconnect(false);
+    assert_eq!(
+        error,
+        GatewayError::Reconnect {
+            recovery: Recovery::Identify
+        }
+    );
+    assert_eq!(gateway.finish(Err(error)), Err(error));
+    assert!(!gateway.can_resume());
+}
+
+#[test]
+fn a_server_requested_heartbeat_near_the_tick_has_time_to_be_acknowledged() {
+    let now = Instant::now();
+    let interval = Duration::from_secs(41);
+    let ack_deadline = now + interval - Duration::from_millis(10);
+    let mut heartbeat = Heartbeat {
+        interval,
+        due: now,
+        ack_deadline: Some(ack_deadline),
+    };
+    assert_eq!(heartbeat.schedule(now), Ok(()));
+    assert_eq!(heartbeat.deadline(), ack_deadline);
+    assert_eq!(
+        heartbeat.schedule(ack_deadline),
+        Err(GatewayError::HeartbeatTimeout)
+    );
+}
+
+#[test]
+fn message_dispatches_decode_into_the_rest_message_model() {
+    let mut event = Dispatch {
+        name: "MESSAGE_CREATE".into(),
+        sequence: 12,
+        data: json!({"id":"80","channel_id":"71","author":{"id":"24","username":"fixture"},"content":"hello"}),
+    };
+    let message = event.message_create().unwrap().unwrap();
+    assert_eq!(message.id.get(), 80);
+    assert_eq!(message.channel_id.get(), 71);
+    event.data = json!({"content":"missing message identity"});
+    assert_eq!(event.message_create(), Err(GatewayError::InvalidPayload));
+    event.name = "RESUMED".into();
+    assert_eq!(event.message_create(), Ok(None));
+}

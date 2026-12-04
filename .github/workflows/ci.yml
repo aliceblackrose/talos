@@ -1,0 +1,59 @@
+name: Core checks
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.85.0', stable]
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTDOCFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install "${{ matrix.toolchain }}" --profile minimal --component rustfmt --component clippy
+      - name: Select toolchain
+        run: rustup override set "${{ matrix.toolchain }}"
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - name: Tests
+        run: cargo test --all-features --locked
+      - name: Default feature tests
+        run: cargo test --no-default-features --locked
+      - name: Release build
+        run: cargo build --release --all-features --locked
+      - name: Documentation
+        run: cargo doc --no-deps --all-features --locked
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Select stable Rust
+        run: rustup default stable
+      - name: Install dependency checker
+        run: cargo install cargo-deny --version 0.22.3 --locked
+      - name: Verify dependency advisories, licenses and sources
+        run: cargo deny --all-features --locked check advisories licenses sources

@@ -1,0 +1,205 @@
+# Progress ledger
+
+## Phase 01 — Application core
+
+Status: tested on Linux at the branch baseline `696f8e6`, including the
+locked dependencies and isolated environment regression cases.
+
+| Acceptance criterion | Evidence | Status |
+| --- | --- | --- |
+| Cargo configuration | Cargo.toml | Verified on Linux |
+| Typed resource IDs | src/id.rs | Verified by initial CI |
+| Application identity | src/application.rs | Verified by initial CI |
+| Credential parsing and redaction | src/credentials.rs | Verified by initial CI |
+| Categorized errors | src/error.rs | Verified by initial CI |
+| Wire serialization and malformed input tests | tests/application_core.rs | Six tests passed in initial CI |
+| Type separation | compile-fail doc test | Passed in initial CI |
+| Environment loading | tests/environment.rs | Eleven isolated cases passed locally |
+| Documentation | README.md, docs/architecture.md | Initial CI and local rustdoc passed |
+| Reproducible dependency resolution | Cargo.lock | Locked fetch and build passed at the branch baseline |
+| Advisory, license and source checks | deny.toml, CI | Passed locally with all transport features |
+
+## Validation evidence
+
+- Inspected main: only AGENTS.md; no prior implementation, manifests, CI or tests.
+- Local `command -v cargo` and `command -v rustc`: neither executable found.
+- GitHub Actions run 47424672115: dependency resolution succeeded; formatting
+  failed on both toolchains; subsequent gates were skipped.
+- GitHub Actions run 47424866823 at bd24c4f: success on Rust 1.85.0 and stable
+  on Linux. Rust 1.85 logs confirm all the following commands passed:
+  - `cargo generate-lockfile` (11 registry packages)
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --all-targets --all-features --locked -- -D warnings`
+  - `cargo test --all-features --locked` (six integration tests, one doc test)
+  - `cargo build --release --locked`
+  - `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`
+- Cargo.lock copied from the generated lockfile printed in job 145362607631.
+  No versions or checksums invented. CI now uses `cargo fetch --locked`.
+- GitHub Actions run 47425412733 at 3434d0e: locked dependency fetch passed
+  on both toolchains; rustfmt reported one subprocess-test layout difference.
+  Later core gates were skipped. Applied the reported formatting correction;
+  the dependency audit had not completed at the time of this update.
+- On Linux with Rust 1.85.0 at `696f8e6`, locked fetch, formatting, Clippy,
+  tests (including all eleven isolated environment cases), release build and
+  rustdoc passed. This was a local run.
+- Live Discord integration: out of scope for Phase 01. No live credentials used.
+
+## Exit gates
+
+Pass locked CI and dependency checks, inspect the final diff and record
+results. Linux is the initial verification platform; Windows/macOS are not
+yet verified. The project remains private and unpublished; a distribution
+license and packaging are deferred until release scope is authorized.
+
+## Phase 02 — Signed HTTP interactions
+
+The `interactions` feature verifies Ed25519 signatures before parsing,
+checks timestamps and application identity, and builds PONG and slash-command
+text callbacks. Five tests cover signed requests, malformed and tampered
+payloads, timestamp and body limits, invalid keys, and response serialization.
+Hosting and verifying an endpoint in Discord's Developer Portal remain open.
+
+## Phases 03 and 08 — Initial REST and resource reads
+
+The `rest` feature implements application, user, channel, guild and message
+reads, global command listing and registration, and bot Gateway discovery.
+Seven tests cover HTTP routes and JSON, response identity and size limits,
+redirects, overlapping requests, and route and global cooldowns. Additional
+resource endpoints and response lifecycle operations remain open.
+
+### Channel message operations
+
+Channel message pages support before, after, and around cursors. Text sends,
+edits, and deletes use the existing rate-limit coordinator. Sends can opt into
+Discord's nonce deduplication, and sends and edits disable mention parsing.
+Loopback tests verified pagination order, write payloads, identity checks, and
+delete status handling. Attachments and live write checks remain open.
+
+At the `7039b97` baseline plus these changes,
+`cargo test --all-features --locked` (39 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings`
+passed locally on Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0
+also passed `cargo fmt --all -- --check`, `cargo check --features rest
+--locked`, the all-features release build, and warning-free rustdoc.
+
+## Phase 04 — Application command management and dispatch
+
+REST can list, get, create, update and delete global and guild commands.
+Slash command definitions support typed options, nested subcommands, static
+choices and autocomplete. The dispatcher verifies signed requests before
+routing slash commands and autocomplete by command ID. Loopback HTTP verifies
+request methods, paths, update and delete bodies, and response scope and IDs.
+Signed fixtures cover dispatch, rejected requests, invalid autocomplete focus
+and suggestion limits. Context-menu commands and live application checks remain
+open.
+
+At the `866758e` baseline plus these changes, `cargo fmt --all -- --check`,
+`cargo clippy --all-targets --all-features --locked -- -D warnings`,
+`cargo test --all-features --locked` (29 tests), and
+`cargo test --no-default-features --locked` passed locally. Rust 1.85.0
+also passed `cargo check --features rest --locked`,
+`cargo check --features interactions --locked`,
+`cargo build --release --all-features --locked`, and
+`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+Stable 1.100.1 passed all-feature Clippy, tests, and
+`cargo +stable deny --all-features --locked check advisories licenses sources`.
+
+## Phase 06 — Message components and text-input modals
+
+The interaction feature sends action rows with buttons and string or entity
+select menus. The dispatcher authenticates button and select events and modal
+submissions before invoking handlers by custom ID. Callbacks can update the
+source message or open a text-input modal. Tests exercise the signed command,
+button, and modal sequence, entity and text values, callback serialization,
+and rejection of duplicate IDs or conflicting actor IDs. The implemented modal
+fields are text inputs. Live application checks remain open.
+
+At the `cd18226` baseline plus these changes,
+`cargo test --all-features --locked` (32 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings`
+passed locally on Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0
+also passed `cargo fmt --all -- --check`,
+`cargo test --no-default-features --locked`, `cargo check --features
+interactions --locked`, `cargo build --release --all-features --locked`,
+and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+
+## Phase 07 — Installation and OAuth2
+
+Talos builds guild and user install links and can set global command
+installation types and interaction surfaces. The optional OAuth2 client
+implements S256 PKCE authorization, issuer and state validation, code exchange,
+token refresh, and an authorized current-user read. Loopback tests exercise
+form parameters, scope handling, secret redaction, and rejection of invalid
+callbacks. Discord's public authorization metadata confirms S256 and the
+supported client authentication methods. A live authorization with a
+registered application and real user remains open.
+
+At the `976eec0` baseline plus these changes,
+`cargo test --all-features --locked` (37 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings`
+passed locally on Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0
+also passed `cargo fmt --all -- --check`,
+`cargo test --no-default-features --locked`, `cargo check --features oauth2
+--locked`, `cargo build --release --all-features --locked`, and
+`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+Stable passed `cargo +stable deny --all-features --locked check advisories licenses sources`.
+
+## Phase 09 — Initial Gateway
+
+The `gateway` feature implements single-shard connection and recovery over
+Discord's JSON WebSocket endpoint. Four tests cover a loopback upgrade,
+Identify, READY, heartbeat, reconnect, Resume, shutdown, and rejection of
+invalid identity, URLs and session state. The live public Discord endpoint
+returned a Gateway HELLO over TLS through the environment's existing HTTP
+proxy in a separate credential-free smoke test. The environment refused direct
+TCP to Discord's Gateway. At that point the Gateway connector used direct
+TLS. Authenticated Gateway, REST and HTTP interaction behavior and non-Linux platforms remain
+unverified. Sharding, compression and automatic reconnect scheduling remain open.
+
+### Gateway HTTP proxy and message events
+
+The connector now opens HTTP CONNECT tunnels with standard environment proxy
+configuration and `NO_PROXY` support. The connection still validates the
+Discord host over TLS. Local tests cover the CONNECT request, proxy
+authentication and rejection, bypass, and malformed responses.
+`Dispatch::message_create` decodes the typed message payload and preserves
+raw dispatch access for other events.
+
+At the `7d5ff8b` baseline plus these changes, the actual connector received
+a live Discord Gateway HELLO via Cloud's configured HTTP proxy in an
+isolated smoke test. The connection used TLS and no bot credentials.
+`cargo test --all-features --locked` (43 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings` passed on
+Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0 also passed
+`cargo fetch --locked`, `cargo fmt --all -- --check`,
+`cargo test --no-default-features --locked`, `cargo check --features gateway --locked`,
+`cargo build --release --all-features --locked`, and
+`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+Stable passed `cargo +stable deny --all-features --locked check advisories licenses sources`.
+
+## Transport verification
+
+The working tree based on `696f8e62da234f9bd3d18011ef10698eadbcb90b` passed
+these commands locally on Linux with Rust 1.85.0 and stable 1.100.1.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked
+cargo test --no-default-features --locked
+cargo build --release --all-features --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+```
+
+- The all-features run passed 16 unit tests, seven integration tests and one
+  compile-fail doc test. The default build passed the seven integration tests
+  and the doc test.
+- With Rust 1.85.0, `cargo fetch --locked` passed. The independent
+  `cargo check --features interactions --locked`,
+  `cargo check --features rest --locked`, and
+  `cargo check --features gateway --locked` runs passed.
+- `cargo +stable deny --all-features --locked check advisories licenses sources`
+  passed using cargo-deny 0.22.3. An earlier Ed25519 dependency failed the advisory
+  and license checks and was replaced. The license allowlist was retained.
+- `git diff --check` and the whitespace checks on new source files passed.
+  The checks ran on the checkout of `feat/phase-01-application-core`.

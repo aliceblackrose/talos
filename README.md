@@ -1,0 +1,165 @@
+# Talos
+
+Talos is an application-first Discord API v10 library written in Rust. The
+default build provides application identity, typed Discord IDs and explicitly
+loaded credentials.
+
+## Discord transports
+
+| Cargo feature | Current API |
+| --- | --- |
+| `interactions` | Verify and dispatch signed slash commands, autocomplete, buttons, selects, and text-input modals |
+| `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
+| `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
+| `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat, Resume, and HTTP CONNECT proxy support. Enables `rest`. |
+
+See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
+
+## Usage
+
+```rust
+use talos::{Application, ApplicationId};
+
+fn main() -> talos::Result<()> {
+    let id: ApplicationId = "123456789012345678".parse()?;
+    let app = Application::new(id);
+    app.ensure_identity(id)?;
+    Ok(())
+}
+```
+
+Alternatively, `Application::from_env()` reads the required
+`DISCORD_APPLICATION_ID` and optional `DISCORD_PUBLIC_KEY` (64 hex characters).
+`BotToken::from_env()` reads `DISCORD_BOT_TOKEN` separately when outbound
+authentication is needed. Never commit or log credentials. Loading configuration
+does not prove that credentials are valid at Discord.
+
+### Signed HTTP interactions
+
+Enable `interactions` and create one verifier at HTTP server startup. Pass
+the original request body and a single value for each Discord signature header
+from your HTTP adapter.
+
+```rust
+use talos::interactions::{
+    CommandMessage, Interaction, InteractionError, InteractionResponse, InteractionVerifier,
+};
+
+fn respond(
+    verifier: &InteractionVerifier,
+    signature: &str,
+    timestamp: &str,
+    body: &[u8],
+) -> Result<InteractionResponse, InteractionError> {
+    match verifier.verify(signature, timestamp, body)? {
+        Interaction::Ping => Ok(InteractionResponse::Pong),
+        Interaction::Command(command) if command.name == "ping" => {
+            Ok(InteractionResponse::Message(CommandMessage::new("Pong!")?))
+        }
+        _ => Err(InteractionError::UnsupportedInteraction),
+    }
+}
+```
+
+Return callbacks as JSON with HTTP 200 within three seconds. Cap the body
+while reading it and use `InteractionError::http_status()` for verification
+failures. Deduplicate deliveries by interaction ID before applying side effects.
+
+Use `CommandDispatcher` to verify and route requests in one call. Register
+handlers at startup with the IDs returned by Discord. Register autocomplete
+handlers separately for commands that declare autocomplete options.
+
+Attach validated `ActionRow` values to a reply with
+`CommandMessage::with_components`. Register buttons and selects with
+`CommandDispatcher::register_component` and text-input submissions with
+`register_modal`. The dispatcher routes these requests by their application-defined
+`CustomId`. Handlers can use the verified actor and source IDs to authorize
+changes to application data. A slash command or component handler can open a
+`Modal`, and component handlers can update their source message.
+
+### REST and Gateway
+
+Enable `rest` to register the command with a bot token. Calls are synchronous.
+
+```rust
+use talos::{Application, BotToken, rest::{ChatInputCommand, RestClient}};
+
+fn register_ping() -> Result<(), Box<dyn std::error::Error>> {
+    let rest = RestClient::new(&Application::from_env()?, BotToken::from_env()?)?;
+    rest.current_application()?;
+    rest.create_global_command(&ChatInputCommand::new("ping", "Replies with Pong")?)?;
+    Ok(())
+}
+```
+
+Use `CommandScope::Guild(guild_id)` with `RestClient::create_command` to
+register a guild command. The same scope selects which commands to list,
+read, update, or delete. `ChatInputCommand::with_options` supports parameters,
+subcommands, choices, and autocomplete. Updating a command with an empty
+options list clears its previous options.
+
+Use `MessagePage` to list channel messages with a before, after, or around
+cursor. Text sends and edits disable mention parsing. A `MessageDraft` can
+carry a stable nonce so Discord can deduplicate an intended send within its
+nonce window.
+
+Share a single `RestClient` for a bot token so its callers share observed
+rate limits. A rate-limited call returns its cooldown. After a timeout or
+transport failure on registration, check the authoritative command list
+before deciding whether to send another write.
+
+With `gateway` enabled, call `Gateway::discover(&rest, intents)` during
+blocking setup, then drive `Gateway::run` from your async executor. The
+handler receives Discord dispatches and returns `ControlFlow::Continue(())`
+or `ControlFlow::Break(())` to end the session. Keep the handler brief so the
+future can service heartbeats. Inspect the returned outcome and use caller-owned
+backoff before invoking `run` again on a resumable session.
+The Gateway honors the environment's HTTP CONNECT proxy and `NO_PROXY`
+settings. TLS validates the Discord host whether the connection is direct or
+tunneled. Use `Dispatch::message_create` to decode message creation events
+into the same message type returned by REST.
+
+### Installation and OAuth2
+
+`installation::Installation` builds Discord links for guild commands, guild
+bot installs with explicit permissions, and user-installed commands. Enable
+the corresponding install contexts in Discord's Developer Portal. Use
+`ChatInputCommand::for_contexts` to set a global command's installation types
+and interaction surfaces.
+
+Enable `oauth2` for user authorization. `OAuthClient::authorize` creates a
+browser URL and a pending authorization to store in the initiating user's
+server-side session. On callback, remove that pending authorization from the
+session and pass the single `code`, `state`, and `iss` parameters to
+`OAuthClient::exchange`. Refresh responses contain replacement tokens.
+Keep them together in protected storage and serialize refreshes for each grant.
+An `identify` grant can read the current account with `OAuthClient::current_user`.
+
+## Development
+
+The minimum Rust version is 1.85 (edition 2024). Install Cargo, rustfmt and
+Clippy through the normal Rust toolchain. Linux builds with `rest` or
+`gateway` also need `pkg-config`, a C toolchain and OpenSSL development files.
+
+```sh
+cargo fetch --locked
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked
+cargo test --no-default-features --locked
+cargo build --release --all-features --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+```
+
+The committed Cargo.lock is required by CI. Do not regenerate it during normal
+builds. To run dependency advisory, license and source checks, install the
+pinned CI tool on stable Rust and run:
+
+```sh
+cargo install cargo-deny --version 0.22.3 --locked
+cargo deny --all-features --locked check advisories licenses sources
+```
+
+The dependency license allowlist is a proposed policy for this private crate,
+not a license grant for Talos itself. CI runs on Linux; other operating systems
+are not yet verified.

@@ -12,7 +12,7 @@ loaded credentials.
 | `interaction-webhooks` | Edit and delete an original interaction response, and create, read, edit, or delete follow-ups |
 | `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
-| `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat, Resume, and HTTP CONNECT proxy support. Enables `rest`. |
+| `gateway` | Sharded JSON WebSocket sessions with Identify coordination, dispatch, heartbeat, bounded Resume retries, and HTTP CONNECT proxy support. Enables `rest`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
 
@@ -130,6 +130,11 @@ handler receives Discord dispatches and returns `ControlFlow::Continue(())`
 or `ControlFlow::Break(())` to end the session. Keep the handler brief so the
 future can service heartbeats. Inspect the returned outcome and use caller-owned
 backoff before invoking `run` again on a resumable session.
+For multiple shards, call `Gateway::discover_shard` with one `Shard` per
+index and the same `RestClient` for every shard. The client coordinates
+Discord's Identify quota and concurrency buckets. `run_with_resume` retries
+recoverable disconnects with bounded backoff. Rediscover the same shard when
+Discord requires a fresh Identify.
 The Gateway honors the environment's HTTP CONNECT proxy and `NO_PROXY`
 settings. TLS validates the Discord host whether the connection is direct or
 tunneled. Use `Dispatch::message_create` to decode message creation events

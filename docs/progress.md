@@ -195,6 +195,20 @@ Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0 also passed
 `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
 Stable passed `cargo +stable deny --all-features --locked check advisories licenses sources`.
 
+### Shards and Gateway recovery
+
+Explicit shard discovery includes the shard tuple in Identify, checks READY
+against the selected shard, and coordinates the Identify budget and concurrency
+buckets across shards that share a REST client. Opt-in bounded backoff resumes
+eligible sessions. A fresh Identify requires rediscovery. Local tests cover
+bucket timing and quota, shard identity, and recovery classification.
+Authenticated multi-shard verification and compression remain open.
+
+At the `a141f5a` baseline plus these changes, `cargo test --all-features --locked`
+(50 tests) and all-feature Clippy with warnings denied passed on Rust 1.85
+and stable. Rust 1.85 also passed formatting, default-feature tests, the
+standalone Gateway feature check, the all-feature release build, and rustdoc.
+
 ## Transport verification
 
 The working tree based on `696f8e62da234f9bd3d18011ef10698eadbcb90b` passed

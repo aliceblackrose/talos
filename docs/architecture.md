@@ -74,10 +74,11 @@
   follows `NO_PROXY`. The caller drives the future on its executor. The session
   binds READY to the configured application, validates the resume host, and
   tracks the most recent delivered sequence. Connection setup, handshake,
-  writes and heartbeat acknowledgements have deadlines. The initial session
-  supports one shard and uncompressed JSON dispatch. Message creation dispatches
-  can use the REST message type. Sharding, compression, reconnect scheduling,
-  and decoding additional dispatch types remain open.
+  writes and heartbeat acknowledgements have deadlines. Shards sharing a
+  REST client coordinate the Identify budget and concurrency buckets. READY
+  is checked against the configured shard. Resume retries are bounded and
+  fresh Identify requires discovery. Message creation dispatches can use the
+  REST message type. Compression and additional dispatch types remain open.
 
 ## Protocol references
 

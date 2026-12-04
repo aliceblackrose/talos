@@ -116,6 +116,8 @@ pub struct RestClient {
     agent: Agent,
     base: String,
     limits: Mutex<RateLimits>,
+    #[cfg(feature = "gateway")]
+    pub(crate) identify_admission: Mutex<crate::gateway::IdentifyAdmission>,
 }
 
 impl RestClient {
@@ -141,6 +143,8 @@ impl RestClient {
             agent: discord_agent(),
             base,
             limits: Mutex::new(RateLimits::default()),
+            #[cfg(feature = "gateway")]
+            identify_admission: Mutex::default(),
         })
     }
 

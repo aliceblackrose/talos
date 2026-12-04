@@ -4,6 +4,18 @@ Talos is an application-first Discord API v10 library written in Rust. The
 default build provides application identity, typed Discord IDs and explicitly
 loaded credentials.
 
+## Progress stamp · December 4, 2026
+
+| Area | Current status |
+| --- | --- |
+| Interactions | Signed slash commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
+| REST and OAuth2 | Global and guild command management, channel message pagination and text writes, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
+| Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream transport compression, and typed message-create events. |
+| Verification | 52 all-feature tests pass on Linux with Rust 1.85 and stable. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
+| Remaining | Attachment uploads, member and role management, context-menu commands, additional Gateway event types, non-Linux verification, and release preparation. |
+
+See the [progress ledger](docs/progress.md) for test commands and verification details.
+
 ## Discord transports
 
 | Cargo feature | Current API |
@@ -12,7 +24,7 @@ loaded credentials.
 | `interaction-webhooks` | Edit and delete an original interaction response, and create, read, edit, or delete follow-ups |
 | `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
-| `gateway` | Sharded JSON WebSocket sessions with Identify coordination, dispatch, heartbeat, bounded Resume retries, and HTTP CONNECT proxy support. Enables `rest`. |
+| `gateway` | Sharded JSON WebSocket sessions with Identify coordination, dispatch, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, and zlib-stream compression. Enables `rest`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
 
@@ -134,7 +146,8 @@ For multiple shards, call `Gateway::discover_shard` with one `Shard` per
 index and the same `RestClient` for every shard. The client coordinates
 Discord's Identify quota and concurrency buckets. `run_with_resume` retries
 recoverable disconnects with bounded backoff. Rediscover the same shard when
-Discord requires a fresh Identify.
+Discord requires a fresh Identify. Use `Gateway::discover_with_compression`
+with `GatewayCompression::ZlibStream` to opt into compressed inbound packets.
 The Gateway honors the environment's HTTP CONNECT proxy and `NO_PROXY`
 settings. TLS validates the Discord host whether the connection is direct or
 tunneled. Use `Dispatch::message_create` to decode message creation events

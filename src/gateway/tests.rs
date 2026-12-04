@@ -34,6 +34,7 @@ fn gateway(rest: &RestClient) -> Gateway<'_> {
         rest,
         intents: Intents::GUILDS,
         shard: Shard::single(),
+        compression: GatewayCompression::None,
         initial_host: Some(GatewayHost::parse("wss://gateway.discord.gg").unwrap()),
         session: None,
     }
@@ -83,7 +84,7 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
             join(
                 async {
                     let client = TcpStream::connect(address).await.unwrap();
-                    let mut socket = socket::upgrade(client, "localhost").await.unwrap();
+                    let mut socket = socket::upgrade(client, "localhost", GatewayCompression::None).await.unwrap();
                     let (_, identify) = gateway.start().unwrap();
                     let result = gateway.drive(&mut socket, identify, &mut |event| {
                         assert_eq!(event.name, "READY");
@@ -95,7 +96,7 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
                     assert!(gateway.can_resume());
 
                     let client = TcpStream::connect(address).await.unwrap();
-                    let mut socket = socket::upgrade(client, "localhost").await.unwrap();
+                    let mut socket = socket::upgrade(client, "localhost", GatewayCompression::None).await.unwrap();
                     let (_, resume) = gateway.start().unwrap();
                     let mut dispatches = Vec::new();
                     let result = gateway.drive(&mut socket, resume, &mut |event| {

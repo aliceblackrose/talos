@@ -8,7 +8,7 @@ publish = false
 
 [features]
 default = []
-gateway = ["rest", "dep:async-io", "dep:async-native-tls", "dep:async-net", "dep:base64", "dep:futures-util", "dep:getrandom", "dep:httparse", "dep:soketto"]
+gateway = ["rest", "dep:async-io", "dep:async-native-tls", "dep:async-net", "dep:base64", "dep:flate2", "dep:futures-util", "dep:getrandom", "dep:httparse", "dep:soketto"]
 interactions = ["dep:ed25519-compact", "dep:serde_json", "serde_json/raw_value"]
 interaction-webhooks = ["interactions", "rest", "dep:curl"]
 oauth2 = ["rest", "dep:base64", "dep:getrandom", "dep:sha2", "dep:url"]
@@ -21,6 +21,7 @@ async-net = { version = "2.0", optional = true }
 base64 = { version = "0.22", optional = true }
 curl = { version = "0.4.51", optional = true }
 ed25519-compact = { version = "2.6.1", default-features = false, features = ["std"], optional = true }
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"], optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["io"], optional = true }
 getrandom = { version = "0.4", optional = true }
 httparse = { version = "1.10", optional = true }

@@ -202,12 +202,28 @@ against the selected shard, and coordinates the Identify budget and concurrency
 buckets across shards that share a REST client. Opt-in bounded backoff resumes
 eligible sessions. A fresh Identify requires rediscovery. Local tests cover
 bucket timing and quota, shard identity, and recovery classification.
-Authenticated multi-shard verification and compression remain open.
+Authenticated multi-shard verification remains open.
 
 At the `a141f5a` baseline plus these changes, `cargo test --all-features --locked`
 (50 tests) and all-feature Clippy with warnings denied passed on Rust 1.85
 and stable. Rust 1.85 also passed formatting, default-feature tests, the
 standalone Gateway feature check, the all-feature release build, and rustdoc.
+
+### Gateway zlib-stream transport
+
+Gateway discovery can opt into zlib-stream. Each socket has its own inflater,
+and the decoder assembles fragmented compressed packets with limits on both
+input and output. Uncompressed JSON remains the default. Tests cover a
+shared inflater, a flush marker split across packets, invalid streams, and
+the decompressed size limit. zstd-stream remains open.
+
+At the `28d430a` baseline plus these changes, `cargo test --all-features --locked`
+(52 tests) and all-feature Clippy with warnings denied passed on Rust 1.85 and
+stable. Rust 1.85 also passed formatting, default-feature tests, the Gateway-only
+feature check, the all-feature release build, and rustdoc. Stable passed the
+locked dependency advisory, license, and source checks. In an isolated smoke
+test the actual connector decoded a live compressed Discord Gateway HELLO
+through Cloud's HTTP proxy without bot credentials.
 
 ## Transport verification
 

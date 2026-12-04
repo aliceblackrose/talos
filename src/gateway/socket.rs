@@ -21,14 +21,14 @@ use soketto::{
 };
 use ureq::http::Uri;
 
-use super::{Frame, GatewayError, Recovery};
+use super::{Frame, GatewayCompression, GatewayError, Recovery, compression::Decoder};
 use crate::API_VERSION;
 
 mod proxy;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_UPGRADE_BYTES: usize = 16 * 1024;
-const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SEND_BYTES: usize = 4096;
 
 #[derive(Clone)]
@@ -73,7 +73,10 @@ pub(super) struct Connection<T> {
 }
 
 impl Connection<UpgradeIo<TlsStream<TcpStream>>> {
-    pub(super) async fn connect(host: &GatewayHost) -> Result<Self, GatewayError> {
+    pub(super) async fn connect(
+        host: &GatewayHost,
+        compression: GatewayCompression,
+    ) -> Result<Self, GatewayError> {
         before(Instant::now() + CONNECT_TIMEOUT, async {
             let stream = match proxy::from_environment(host)? {
                 Some(proxy) => proxy::connect(host, &proxy).await?,
@@ -84,7 +87,7 @@ impl Connection<UpgradeIo<TlsStream<TcpStream>>> {
             let tls = async_native_tls::connect(host.0.as_str(), stream)
                 .await
                 .map_err(|_| GatewayError::Handshake)?;
-            upgrade(tls, &host.0).await
+            upgrade(tls, &host.0, compression).await
         })
         .await?
     }
@@ -93,12 +96,13 @@ impl Connection<UpgradeIo<TlsStream<TcpStream>>> {
 pub(super) async fn upgrade<T: AsyncRead + AsyncWrite + Unpin>(
     stream: T,
     host: &str,
+    compression: GatewayCompression,
 ) -> Result<Connection<UpgradeIo<T>>, GatewayError> {
     let mut io = UpgradeIo {
         stream,
         remaining: Some(MAX_UPGRADE_BYTES),
     };
-    let resource = format!("/?v={API_VERSION}&encoding=json");
+    let resource = format!("/?v={API_VERSION}&encoding=json{}", compression.query());
     let mut client = Client::new(&mut io, host, &resource);
     match client.handshake().await {
         Ok(ServerResponse::Accepted { protocol: None }) => {}
@@ -117,17 +121,19 @@ pub(super) async fn upgrade<T: AsyncRead + AsyncWrite + Unpin>(
 
 pub(super) async fn receive<S: AsyncRead + AsyncWrite + Unpin>(
     receiver: &mut Receiver<S>,
-    buffer: &mut Vec<u8>,
+    decoder: &mut Decoder,
 ) -> Result<Frame, GatewayError> {
-    buffer.clear();
     loop {
-        match receiver.receive(buffer).await.map_err(socket_error)? {
-            Incoming::Data(data) if data.is_text() => {
-                return serde_json::from_slice(buffer).map_err(|_| GatewayError::InvalidPayload);
+        let buffer = decoder.buffer();
+        let data = loop {
+            match receiver.receive(buffer).await.map_err(socket_error)? {
+                Incoming::Data(data) => break data,
+                Incoming::Pong(_) => {}
+                Incoming::Closed(reason) => return Err(closed(Some(reason.code))),
             }
-            Incoming::Data(_) => return Err(GatewayError::InvalidPayload),
-            Incoming::Pong(_) => {}
-            Incoming::Closed(reason) => return Err(closed(Some(reason.code))),
+        };
+        if let Some(frame) = decoder.frame(data.is_text())? {
+            return Ok(frame);
         }
     }
 }

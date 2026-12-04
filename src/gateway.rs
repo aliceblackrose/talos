@@ -1,9 +1,11 @@
 //! Discord Gateway v10 sessions over secure WebSockets.
 
 mod admission;
+mod compression;
 mod socket;
 pub(crate) use admission::IdentifyAdmission;
 pub use admission::Shard;
+pub use compression::GatewayCompression;
 #[cfg(test)]
 mod tests;
 
@@ -245,6 +247,7 @@ pub struct Gateway<'a> {
     rest: &'a RestClient,
     intents: Intents,
     shard: Shard,
+    compression: GatewayCompression,
     initial_host: Option<GatewayHost>,
     session: Option<Session>,
 }
@@ -262,6 +265,16 @@ impl<'a> Gateway<'a> {
         rest: &'a RestClient,
         intents: Intents,
         shard: Shard,
+    ) -> Result<Self, GatewayError> {
+        Self::discover_with_compression(rest, intents, shard, GatewayCompression::None)
+    }
+
+    /// Selects a transport encoding for the new session and its future Resume attempts.
+    pub fn discover_with_compression(
+        rest: &'a RestClient,
+        intents: Intents,
+        shard: Shard,
+        compression: GatewayCompression,
     ) -> Result<Self, GatewayError> {
         rest.current_application()?;
         let info = rest.gateway_bot()?;
@@ -292,6 +305,7 @@ impl<'a> Gateway<'a> {
             rest,
             intents,
             shard,
+            compression,
             initial_host: Some(host),
             session: None,
         })
@@ -318,7 +332,7 @@ impl<'a> Gateway<'a> {
     ) -> Result<(), GatewayError> {
         let (host, start) = self.start()?;
         let result = async {
-            let mut connection = Connection::connect(&host).await?;
+            let mut connection = Connection::connect(&host, self.compression).await?;
             self.drive(&mut connection, start, &mut handle).await
         }
         .await;
@@ -402,10 +416,10 @@ impl<'a> Gateway<'a> {
         start: Value,
         handle: &mut impl FnMut(Dispatch) -> ControlFlow<()>,
     ) -> Result<(), GatewayError> {
-        let mut buffer = Vec::new();
+        let mut decoder = compression::Decoder::new(self.compression);
         let hello = before(
             Instant::now() + HELLO_TIMEOUT,
-            socket::receive(&mut connection.receiver, &mut buffer),
+            socket::receive(&mut connection.receiver, &mut decoder),
         )
         .await??;
         if hello.op != 10 {
@@ -436,7 +450,7 @@ impl<'a> Gateway<'a> {
         let mut session_deadline = Some(Instant::now() + SESSION_TIMEOUT);
         loop {
             let frame = {
-                let mut receive = pin!(socket::receive(&mut connection.receiver, &mut buffer));
+                let mut receive = pin!(socket::receive(&mut connection.receiver, &mut decoder));
                 loop {
                     let heartbeat_deadline = heartbeat.deadline();
                     let wake = session_deadline.map_or(heartbeat_deadline, |deadline| {

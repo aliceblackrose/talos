@@ -1,0 +1,43 @@
+name: Core checks
+
+on:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ['1.85.0', stable]
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTDOCFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install "${{ matrix.toolchain }}" --profile minimal --component rustfmt --component clippy
+      - name: Select toolchain
+        run: rustup override set "${{ matrix.toolchain }}"
+      - name: Resolve initial dependencies if lockfile is absent
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+          fi
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - name: Tests
+        run: cargo test --all-features --locked
+      - name: Release build
+        run: cargo build --release --locked
+      - name: Documentation
+        run: cargo doc --no-deps --all-features --locked

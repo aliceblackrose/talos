@@ -35,6 +35,10 @@ regression gates added, follow-up verification pending.
   - `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`
 - Cargo.lock copied from the generated lockfile printed in job 145362607631.
   No versions or checksums invented. CI now uses `cargo fetch --locked`.
+- GitHub Actions run 47425412733 at 3434d0e: locked dependency fetch passed
+  on both toolchains; rustfmt reported one subprocess-test layout difference.
+  Later core gates were skipped. Applied the reported formatting correction;
+  the dependency audit had not completed at the time of this update.
 - Follow-up environment tests, locked CI, and
   `cargo deny --locked check advisories licenses sources`: pending.
 - Live Discord integration: out of scope for Phase 01. No live credentials used.

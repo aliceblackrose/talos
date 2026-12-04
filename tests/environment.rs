@@ -31,10 +31,11 @@ fn environment_loading_is_isolated() {
         "nonunicode-token",
     ] {
         let mut child = Command::new(env::current_exe().unwrap());
-        child
-            .env_clear()
-            .env(CASE, case)
-            .args(["--exact", "environment_loading_is_isolated", "--nocapture"]);
+        child.env_clear().env(CASE, case).args([
+            "--exact",
+            "environment_loading_is_isolated",
+            "--nocapture",
+        ]);
 
         if case != "missing-id" {
             child.env(ID, "42");

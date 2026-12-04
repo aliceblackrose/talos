@@ -49,6 +49,13 @@
   with one request in flight. Overlapping calls receive `Busy` and callers
   decide when to retry. Coordination is local to the client. Missing or invalid
   reset timing on an exhausted bucket triggers a 60-second cooldown.
+- Installation links use explicit Discord installation types and request only
+  the scopes needed for the selected install. Global command contexts are
+  validated before requests. The optional OAuth2 client generates S256 PKCE
+  material and one-time state, validates issuer and application identity, and
+  uses a bounded form-encoded token exchange over the REST TLS configuration.
+  Pending state expires after ten minutes and belongs to the caller's
+  server-side session. Token and client-secret Debug output omits secrets.
 - Gateway uses the existing REST identity and session discovery, native TLS,
   and Soketto WebSocket framing. It accepts direct TLS connections to Discord
   Gateway hosts. The caller drives the future on its executor. The session
@@ -64,6 +71,7 @@
 - [Receiving and responding to interactions](https://docs.discord.com/developers/interactions/receiving-and-responding)
 - [Discord application commands](https://docs.discord.com/developers/interactions/application-commands)
 - [Discord components](https://docs.discord.com/developers/components/reference)
+- [Discord OAuth2](https://docs.discord.com/developers/topics/oauth2)
 - [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits)
 - [Discord Gateway](https://docs.discord.com/developers/events/gateway)
 - [Serde custom serialization](https://serde.rs/custom-serialization.html)

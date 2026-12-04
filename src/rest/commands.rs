@@ -6,6 +6,7 @@ use ureq::http::StatusCode;
 use crate::{
     ApplicationId, CommandId, GuildId,
     commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_name},
+    installation::{InstallationContext, InteractionSurface},
 };
 
 use super::{RestClient, RestError, Route, check_identity, decode_body};
@@ -102,12 +103,15 @@ impl RestClient {
             name: &'a str,
             description: &'a str,
             options: &'a [CommandOptionDefinition],
+            #[serde(flatten)]
+            availability: &'a Availability,
         }
 
         let body = serde_json::to_vec(&Update {
             name: &command.name,
             description: &command.description,
             options: &command.options,
+            availability: &command.availability,
         })
         .map_err(|_| RestError::InvalidCommand)?;
         self.write_command(scope, CommandOperation::Update(id), command, body)
@@ -135,6 +139,11 @@ impl RestClient {
         definition: &ChatInputCommand,
         body: Vec<u8>,
     ) -> Result<Command, RestError> {
+        if matches!(scope, CommandScope::Guild(_))
+            && definition.availability != Availability::default()
+        {
+            return Err(RestError::InvalidCommand);
+        }
         let command: Command = self.execute(
             self.command_route(scope, operation),
             Some(body),
@@ -199,6 +208,16 @@ pub struct ChatInputCommand {
     description: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     options: Vec<CommandOptionDefinition>,
+    #[serde(flatten)]
+    availability: Availability,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+struct Availability {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    integration_types: Option<Vec<InstallationContext>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contexts: Option<Vec<InteractionSurface>>,
 }
 
 impl ChatInputCommand {
@@ -209,6 +228,7 @@ impl ChatInputCommand {
             name,
             description,
             options: Vec::new(),
+            availability: Availability::default(),
         })
     }
 
@@ -227,6 +247,28 @@ impl ChatInputCommand {
             return Err(RestError::InvalidCommand);
         }
         self.options = options;
+        Ok(self)
+    }
+
+    /// Sets the supported installation kinds and surfaces of a global command.
+    pub fn for_contexts(
+        mut self,
+        installations: Vec<InstallationContext>,
+        surfaces: Vec<InteractionSurface>,
+    ) -> Result<Self, RestError> {
+        if !(1..=2).contains(&installations.len())
+            || !(1..=3).contains(&surfaces.len())
+            || installations.len() != installations.iter().collect::<HashSet<_>>().len()
+            || surfaces.len() != surfaces.iter().collect::<HashSet<_>>().len()
+            || (surfaces.contains(&InteractionSurface::PrivateChannel)
+                && !installations.contains(&InstallationContext::User))
+        {
+            return Err(RestError::InvalidCommand);
+        }
+        self.availability = Availability {
+            integration_types: Some(installations),
+            contexts: Some(surfaces),
+        };
         Ok(self)
     }
 }

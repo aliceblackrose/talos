@@ -108,6 +108,27 @@ also passed `cargo fmt --all -- --check`,
 interactions --locked`, `cargo build --release --all-features --locked`,
 and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
 
+## Phase 07 — Installation and OAuth2
+
+Talos builds guild and user install links and can set global command
+installation types and interaction surfaces. The optional OAuth2 client
+implements S256 PKCE authorization, issuer and state validation, code exchange,
+token refresh, and an authorized current-user read. Loopback tests exercise
+form parameters, scope handling, secret redaction, and rejection of invalid
+callbacks. Discord's public authorization metadata confirms S256 and the
+supported client authentication methods. A live authorization with a
+registered application and real user remains open.
+
+At the `976eec0` baseline plus these changes,
+`cargo test --all-features --locked` (37 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings`
+passed locally on Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0
+also passed `cargo fmt --all -- --check`,
+`cargo test --no-default-features --locked`, `cargo check --features oauth2
+--locked`, `cargo build --release --all-features --locked`, and
+`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+Stable passed `cargo +stable deny --all-features --locked check advisories licenses sources`.
+
 ## Phase 09 — Initial Gateway
 
 The `gateway` feature implements single-shard connection and recovery over

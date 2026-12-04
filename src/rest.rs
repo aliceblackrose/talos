@@ -125,27 +125,10 @@ impl RestClient {
         let mut authorization = HeaderValue::try_from(format!("Bot {}", token.expose_secret()))
             .map_err(|_| RestError::InvalidCredential)?;
         authorization.set_sensitive(true);
-        let agent = Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .timeout_global(Some(REQUEST_TIMEOUT))
-            .user_agent(concat!(
-                "DiscordBot (https://github.com/aliceblackrose/talos, ",
-                env!("CARGO_PKG_VERSION"),
-                ")"
-            ))
-            .tls_config(
-                TlsConfig::builder()
-                    .provider(TlsProvider::NativeTls)
-                    .root_certs(RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .build()
-            .new_agent();
         Ok(Self {
             application_id: application.id(),
             authorization,
-            agent,
+            agent: discord_agent(),
             base,
             limits: Mutex::new(RateLimits::default()),
         })
@@ -258,7 +241,27 @@ impl RestClient {
     }
 }
 
-fn decode_body<T: DeserializeOwned>(body: &mut ureq::Body) -> Result<T, RestError> {
+pub(crate) fn discord_agent() -> Agent {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .timeout_global(Some(REQUEST_TIMEOUT))
+        .user_agent(concat!(
+            "DiscordBot (https://github.com/aliceblackrose/talos, ",
+            env!("CARGO_PKG_VERSION"),
+            ")"
+        ))
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .new_agent()
+}
+
+pub(crate) fn decode_body<T: DeserializeOwned>(body: &mut ureq::Body) -> Result<T, RestError> {
     let bytes = body
         .with_config()
         .limit(MAX_RESPONSE_BYTES)
@@ -267,7 +270,7 @@ fn decode_body<T: DeserializeOwned>(body: &mut ureq::Body) -> Result<T, RestErro
     serde_json::from_slice(&bytes).map_err(|_| RestError::InvalidResponse)
 }
 
-fn request_error(error: ureq::Error) -> RestError {
+pub(crate) fn request_error(error: ureq::Error) -> RestError {
     match error {
         ureq::Error::Timeout(_) => RestError::Timeout,
         ureq::Error::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {

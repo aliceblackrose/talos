@@ -282,6 +282,44 @@ fn command_definitions_enforce_nesting_choices_and_required_order() {
 }
 
 #[test]
+fn global_command_availability_uses_discord_numeric_contexts() {
+    use crate::installation::{InstallationContext, InteractionSurface};
+
+    let command = ChatInputCommand::new("ping", "Ping").unwrap();
+    assert_eq!(
+        command.clone().for_contexts(
+            vec![InstallationContext::Guild],
+            vec![InteractionSurface::PrivateChannel]
+        ),
+        Err(RestError::InvalidCommand)
+    );
+    let command = command
+        .for_contexts(
+            vec![InstallationContext::Guild, InstallationContext::User],
+            vec![
+                InteractionSurface::Guild,
+                InteractionSurface::PrivateChannel,
+            ],
+        )
+        .unwrap();
+    let (client, server) = fixture(vec![Reply {
+        request_line: "POST /api/v10/applications/42/commands HTTP/1.1",
+        request_json: Some(
+            json!({"type":1,"name":"ping","description":"Ping","integration_types":[0,1],"contexts":[0,2]}),
+        ),
+        status: "201 Created",
+        headers: "",
+        body: r#"{"id":"80","application_id":"42","name":"ping","type":1,"description":"Ping"}"#,
+    }]);
+    assert_eq!(
+        client.create_command(CommandScope::Guild(GuildId::new(10).unwrap()), &command),
+        Err(RestError::InvalidCommand)
+    );
+    assert_eq!(client.create_global_command(&command).unwrap().id.get(), 80);
+    server.join().unwrap();
+}
+
+#[test]
 fn resource_errors_and_redirects_do_not_include_discord_response_text() {
     let (client, server) = fixture(vec![
         Reply {

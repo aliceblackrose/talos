@@ -10,6 +10,7 @@ loaded credentials.
 | --- | --- |
 | `interactions` | Verify and dispatch signed slash commands, autocomplete, buttons, selects, and text-input modals |
 | `rest` | Bot-authenticated resource reads, global and guild command management, and Gateway discovery |
+| `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
 | `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat and Resume. Enables `rest`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
@@ -108,6 +109,22 @@ handler receives Discord dispatches and returns `ControlFlow::Continue(())`
 or `ControlFlow::Break(())` to end the session. Keep the handler brief so the
 future can service heartbeats. Inspect the returned outcome and use caller-owned
 backoff before invoking `run` again on a resumable session.
+
+### Installation and OAuth2
+
+`installation::Installation` builds Discord links for guild commands, guild
+bot installs with explicit permissions, and user-installed commands. Enable
+the corresponding install contexts in Discord's Developer Portal. Use
+`ChatInputCommand::for_contexts` to set a global command's installation types
+and interaction surfaces.
+
+Enable `oauth2` for user authorization. `OAuthClient::authorize` creates a
+browser URL and a pending authorization to store in the initiating user's
+server-side session. On callback, remove that pending authorization from the
+session and pass the single `code`, `state`, and `iss` parameters to
+`OAuthClient::exchange`. Refresh responses contain replacement tokens.
+Keep them together in protected storage and serialize refreshes for each grant.
+An `identify` grant can read the current account with `OAuthClient::current_user`.
 
 ## Development
 

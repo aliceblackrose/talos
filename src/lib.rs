@@ -10,8 +10,11 @@ mod id;
 pub mod commands;
 #[cfg(feature = "gateway")]
 pub mod gateway;
+pub mod installation;
 #[cfg(feature = "interactions")]
 pub mod interactions;
+#[cfg(feature = "oauth2")]
+pub mod oauth2;
 #[cfg(feature = "rest")]
 pub mod rest;
 

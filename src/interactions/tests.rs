@@ -176,7 +176,7 @@ fn authenticated_payloads_still_require_the_expected_application_and_shape() {
         ),
         (
             r#"{"type":3,"application_id":"42"}"#,
-            InteractionError::UnsupportedInteraction,
+            InteractionError::InvalidPayload,
         ),
     ] {
         let bytes = body.as_bytes();
@@ -295,6 +295,187 @@ fn autocomplete_requires_one_typed_focus_and_at_most_25_matching_choices() {
     ] {
         assert_eq!(
             verify(malformed.as_bytes()),
+            Err(InteractionError::InvalidPayload)
+        );
+    }
+}
+
+#[test]
+fn signed_command_button_and_modal_form_one_dispatched_workflow() {
+    let (keys, _) = fixture();
+    let app = Application::new(ApplicationId::new(42).unwrap())
+        .with_interaction_public_key(InteractionPublicKey::from_bytes(*keys.pk));
+    let mut dispatcher = CommandDispatcher::new(&app).unwrap();
+    let button_id = CustomId::new("feedback.open").unwrap();
+    let modal_id = CustomId::new("feedback.send").unwrap();
+    let field_id = CustomId::new("feedback.text").unwrap();
+    let button = Button::new(button_id.clone(), "Feedback", ButtonStyle::Primary).unwrap();
+    let row = ActionRow::buttons(vec![button]).unwrap();
+    dispatcher
+        .register(CommandId::new(21).unwrap(), move |_| {
+            CommandMessage::new("Send feedback")?.with_components(vec![row.clone()])
+        })
+        .unwrap();
+
+    let field = ModalField::text(
+        field_id.clone(),
+        "What happened?",
+        TextInputStyle::Paragraph,
+    )
+    .unwrap()
+    .length_range(1, 300)
+    .unwrap();
+    let modal = Modal::new(modal_id.clone(), "Feedback", vec![field]).unwrap();
+    dispatcher
+        .register_component(button_id, move |input| {
+            assert_eq!(input.context.guild_id.unwrap().get(), 42);
+            assert_eq!(input.context.user_id.get(), 71);
+            assert_eq!(input.context.message_id.unwrap().get(), 70);
+            assert_eq!(input.action, ComponentAction::Button);
+            Ok(ComponentResponse::Modal(modal.clone()))
+        })
+        .unwrap();
+    dispatcher
+        .register_modal(modal_id, move |submission| {
+            assert_eq!(submission.context.user_id.get(), 71);
+            assert_eq!(submission.text(&field_id), Some("Private fixture text"));
+            assert!(!format!("{submission:?}").contains("Private fixture text"));
+            Ok(CommandMessage::new("Thanks")?.ephemeral())
+        })
+        .unwrap();
+
+    let button = br#"{"type":3,"id":"26","application_id":"42","guild_id":"42","member":{"user":{"id":"71"}},"message":{"id":"70"},
+        "data":{"custom_id":"feedback.open","component_type":2}}"#;
+    let modal = br#"{"type":5,"id":"27","application_id":"42","user":{"id":"71"},
+        "data":{"custom_id":"feedback.send","components":[{"type":18,"component":{"type":4,"custom_id":"feedback.text","value":"Private fixture text"}}]}}"#;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        .to_string();
+    let dispatch = |body: &[u8]| {
+        serde_json::to_value(
+            dispatcher
+                .dispatch(&sign(&keys, &timestamp, body), &timestamp, body)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        dispatch(COMMAND)["data"]["components"],
+        json!([{
+            "type":1,"components":[{"type":2,"style":1,"label":"Feedback","custom_id":"feedback.open"}]
+        }])
+    );
+    assert_eq!(
+        dispatch(button),
+        json!({"type":9,"data":{
+            "custom_id":"feedback.send","title":"Feedback","components":[{"type":18,"label":"What happened?",
+                "component":{"type":4,"style":2,"custom_id":"feedback.text","min_length":1,"max_length":300}}]
+        }})
+    );
+    assert_eq!(
+        dispatch(modal),
+        json!({"type":4,"data":{"content":"Thanks","flags":64,"allowed_mentions":{"parse":[]}}})
+    );
+}
+
+#[test]
+fn selects_decode_their_values_and_can_clear_the_original_message_rows() {
+    let (keys, verifier) = fixture();
+    let verify = |body: &[u8]| {
+        verify_at(
+            &verifier,
+            &sign(&keys, TIMESTAMP, body),
+            TIMESTAMP,
+            body,
+            NOW,
+        )
+    };
+    let selected =
+        br#"{"type":3,"id":"26","application_id":"42","user":{"id":"71"},"message":{"id":"70"},
+        "data":{"custom_id":"topic","component_type":3,"values":["rust"]}}"#;
+    let Ok(Interaction::Component(input)) = verify(selected) else {
+        panic!("expected a string select");
+    };
+    assert_eq!(
+        input.action,
+        ComponentAction::StringSelect(vec!["rust".into()])
+    );
+    let channel =
+        br#"{"type":3,"id":"26","application_id":"42","user":{"id":"71"},"message":{"id":"70"},
+        "data":{"custom_id":"topic","component_type":8,"values":["89"]}}"#;
+    let Ok(Interaction::Component(input)) = verify(channel) else {
+        panic!("expected an entity select");
+    };
+    assert_eq!(
+        input.action,
+        ComponentAction::EntitySelect {
+            kind: EntitySelectKind::Channel,
+            values: vec![crate::Snowflake::new(89).unwrap()],
+        }
+    );
+    let menu = SelectMenu::strings(
+        CustomId::new("topic").unwrap(),
+        vec![SelectOption::new("Rust", "rust").unwrap()],
+    )
+    .unwrap()
+    .selection_range(0, 1)
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(ActionRow::select(menu)).unwrap(),
+        json!({
+            "type":1,"components":[{"type":3,"custom_id":"topic","options":[{"label":"Rust","value":"rust"}],"min_values":0,"max_values":1}]
+        })
+    );
+    let reply =
+        InteractionResponse::UpdateMessage(MessageUpdate::replace_components(Vec::new()).unwrap());
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        json!({"type":7,"data":{"components":[],"allowed_mentions":{"parse":[]}}})
+    );
+}
+
+#[test]
+fn components_reject_duplicate_ids_and_inconsistent_signed_payloads() {
+    let id = CustomId::new("same").unwrap();
+    let button = Button::new(id.clone(), "Click", ButtonStyle::Primary).unwrap();
+    assert_eq!(
+        ActionRow::buttons(vec![button.clone(), button.clone()]),
+        Err(InteractionError::InvalidComponent)
+    );
+    let row = ActionRow::buttons(vec![button]).unwrap();
+    assert_eq!(
+        CommandMessage::new("Pick")
+            .unwrap()
+            .with_components(vec![row.clone(), row]),
+        Err(InteractionError::InvalidComponent)
+    );
+    let option = SelectOption::new("One", "one").unwrap();
+    assert_eq!(
+        SelectMenu::strings(id.clone(), vec![option.clone(), option]),
+        Err(InteractionError::InvalidComponent)
+    );
+    let field = ModalField::text(id.clone(), "Field", TextInputStyle::Short).unwrap();
+    assert_eq!(
+        Modal::new(id, "Modal", vec![field.clone(), field]),
+        Err(InteractionError::InvalidComponent)
+    );
+    let (keys, verifier) = fixture();
+    for body in [
+        r#"{"type":3,"id":"26","application_id":"42","user":{"id":"71"},"data":{"custom_id":"a","component_type":2}}"#,
+        r#"{"type":3,"id":"26","application_id":"42","user":{"id":"71"},"member":{"user":{"id":"72"}},"message":{"id":"70"},"data":{"custom_id":"a","component_type":2}}"#,
+        r#"{"type":3,"id":"26","application_id":"42","user":{"id":"71"},"message":{"id":"70"},"data":{"custom_id":"a","component_type":8,"values":["89","089"]}}"#,
+        r#"{"type":5,"id":"27","application_id":"42","user":{"id":"71"},"data":{"custom_id":"m","components":[{"type":18,"component":{"type":4,"custom_id":"a","value":"one"}},{"type":1,"components":[{"type":4,"custom_id":"a","value":"two"}]}]}}"#,
+    ] {
+        assert_eq!(
+            verify_at(
+                &verifier,
+                &sign(&keys, TIMESTAMP, body.as_bytes()),
+                TIMESTAMP,
+                body.as_bytes(),
+                NOW
+            ),
             Err(InteractionError::InvalidPayload)
         );
     }

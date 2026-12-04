@@ -10,12 +10,18 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::value::RawValue;
 
 use crate::{
-    Application, ApplicationId, CommandId, InteractionId,
+    Application, ApplicationId, CommandId, GuildId, InteractionId, MessageId, UserId,
     commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_name},
     credentials::decode_hex,
 };
 
+mod components;
 mod dispatch;
+pub use components::{
+    ActionRow, Button, ButtonStyle, ComponentAction, ComponentInteraction, CustomId,
+    EntitySelectKind, InteractionContext, Modal, ModalField, ModalSubmission, SelectMenu,
+    SelectOption, SubmittedText, TextInputStyle,
+};
 pub use dispatch::CommandDispatcher;
 #[cfg(test)]
 mod tests;
@@ -40,6 +46,7 @@ pub enum InteractionError {
     InvalidChoices,
     HandlerNotFound,
     DuplicateHandler,
+    InvalidComponent,
 }
 
 impl InteractionError {
@@ -54,7 +61,8 @@ impl InteractionError {
             | Self::InvalidClock
             | Self::InvalidContent
             | Self::InvalidChoices
-            | Self::DuplicateHandler => 500,
+            | Self::DuplicateHandler
+            | Self::InvalidComponent => 500,
         }
     }
 }
@@ -75,6 +83,7 @@ impl fmt::Display for InteractionError {
             Self::InvalidChoices => "invalid autocomplete suggestions for the focused option",
             Self::HandlerNotFound => "no handler is registered for the interaction",
             Self::DuplicateHandler => "a handler is already registered for the interaction",
+            Self::InvalidComponent => "invalid Discord component or modal definition",
         })
     }
 }
@@ -88,6 +97,8 @@ pub enum Interaction {
     Ping,
     Command(ApplicationCommand),
     Autocomplete(Autocomplete),
+    Component(ComponentInteraction),
+    ModalSubmit(ModalSubmission),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,6 +227,15 @@ impl InteractionVerifier {
                 }
                 Ok(Interaction::Command(command))
             }
+            3 | 5 => {
+                let data = payload.data.ok_or(InteractionError::InvalidPayload)?.get();
+                let context = payload.context()?;
+                if payload.kind == 3 {
+                    ComponentInteraction::from_payload(context, data).map(Interaction::Component)
+                } else {
+                    ModalSubmission::from_payload(context, data).map(Interaction::ModalSubmit)
+                }
+            }
             _ => Err(InteractionError::UnsupportedInteraction),
         }
     }
@@ -227,8 +247,47 @@ struct WireInteraction<'a> {
     kind: u8,
     application_id: ApplicationId,
     id: Option<InteractionId>,
+    guild_id: Option<GuildId>,
+    user: Option<WireUser>,
+    member: Option<WireMember>,
+    message: Option<WireMessage>,
     #[serde(borrow)]
     data: Option<&'a RawValue>,
+}
+
+impl WireInteraction<'_> {
+    fn context(&self) -> Result<InteractionContext, InteractionError> {
+        let user = self.user.as_ref().map(|user| user.id);
+        let member = self
+            .member
+            .as_ref()
+            .and_then(|member| member.user.as_ref())
+            .map(|user| user.id);
+        if matches!((user, member), (Some(user), Some(member)) if user != member) {
+            return Err(InteractionError::InvalidPayload);
+        }
+        Ok(InteractionContext {
+            interaction_id: self.id.ok_or(InteractionError::InvalidPayload)?,
+            user_id: member.or(user).ok_or(InteractionError::InvalidPayload)?,
+            guild_id: self.guild_id,
+            message_id: self.message.as_ref().map(|message| message.id),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct WireUser {
+    id: UserId,
+}
+
+#[derive(Deserialize)]
+struct WireMember {
+    user: Option<WireUser>,
+}
+
+#[derive(Deserialize)]
+struct WireMessage {
+    id: MessageId,
 }
 
 #[derive(Deserialize)]
@@ -319,23 +378,105 @@ pub struct AutocompleteChoices(Vec<CommandChoice>);
 pub struct CommandMessage {
     content: String,
     ephemeral: bool,
+    components: Vec<ActionRow>,
 }
 
 impl CommandMessage {
     pub fn new(content: impl Into<String>) -> Result<Self, InteractionError> {
         let content = content.into();
-        if !(1..=2000).contains(&content.chars().count()) {
-            return Err(InteractionError::InvalidContent);
-        }
+        validate_content(&content)?;
         Ok(Self {
             content,
             ephemeral: false,
+            components: Vec::new(),
         })
     }
 
     pub fn ephemeral(mut self) -> Self {
         self.ephemeral = true;
         self
+    }
+
+    pub fn with_components(mut self, rows: Vec<ActionRow>) -> Result<Self, InteractionError> {
+        components::validate_rows(&rows)?;
+        self.components = rows;
+        Ok(self)
+    }
+}
+
+/// Changes the message attached to a component interaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageUpdate {
+    content: Option<String>,
+    components: Option<Vec<ActionRow>>,
+}
+
+impl MessageUpdate {
+    pub fn new(content: impl Into<String>) -> Result<Self, InteractionError> {
+        let content = content.into();
+        validate_content(&content)?;
+        Ok(Self {
+            content: Some(content),
+            components: None,
+        })
+    }
+
+    /// Replaces just the action rows. An empty list removes every row.
+    pub fn replace_components(rows: Vec<ActionRow>) -> Result<Self, InteractionError> {
+        Self {
+            content: None,
+            components: None,
+        }
+        .with_components(rows)
+    }
+
+    pub fn with_components(mut self, rows: Vec<ActionRow>) -> Result<Self, InteractionError> {
+        components::validate_rows(&rows)?;
+        self.components = Some(rows);
+        Ok(self)
+    }
+}
+
+fn validate_content(content: &str) -> Result<(), InteractionError> {
+    if !(1..=2000).contains(&content.chars().count()) {
+        return Err(InteractionError::InvalidContent);
+    }
+    Ok(())
+}
+
+/// Replies valid for a slash command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CommandResponse {
+    Message(CommandMessage),
+    Modal(Modal),
+}
+
+/// Replies valid for a button or select interaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ComponentResponse {
+    Message(CommandMessage),
+    UpdateMessage(MessageUpdate),
+    Modal(Modal),
+}
+
+impl From<CommandResponse> for InteractionResponse {
+    fn from(response: CommandResponse) -> Self {
+        match response {
+            CommandResponse::Message(message) => Self::Message(message),
+            CommandResponse::Modal(modal) => Self::Modal(modal),
+        }
+    }
+}
+
+impl From<ComponentResponse> for InteractionResponse {
+    fn from(response: ComponentResponse) -> Self {
+        match response {
+            ComponentResponse::Message(message) => Self::Message(message),
+            ComponentResponse::UpdateMessage(message) => Self::UpdateMessage(message),
+            ComponentResponse::Modal(modal) => Self::Modal(modal),
+        }
     }
 }
 
@@ -346,14 +487,20 @@ pub enum InteractionResponse {
     Pong,
     Message(CommandMessage),
     Autocomplete(AutocompleteChoices),
+    UpdateMessage(MessageUpdate),
+    Modal(Modal),
 }
 
 impl Serialize for InteractionResponse {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Message<'a> {
-            content: &'a str,
-            flags: u8,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            content: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            flags: Option<u8>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            components: Option<&'a [ActionRow]>,
             allowed_mentions: AllowedMentions,
         }
 
@@ -373,30 +520,45 @@ impl Serialize for InteractionResponse {
                 response.serialize_field("type", &1)?;
                 response.end()
             }
-            Self::Message(message) => {
-                let mut response = serializer.serialize_struct("InteractionResponse", 2)?;
-                response.serialize_field("type", &4)?;
-                response.serialize_field(
-                    "data",
-                    &Message {
-                        content: &message.content,
-                        flags: if message.ephemeral { 1 << 6 } else { 0 },
-                        allowed_mentions: AllowedMentions { parse: [] },
-                    },
-                )?;
-                response.end()
-            }
-            Self::Autocomplete(choices) => {
-                let mut response = serializer.serialize_struct("InteractionResponse", 2)?;
-                response.serialize_field("type", &8)?;
-                response.serialize_field(
-                    "data",
-                    &Suggestions {
-                        choices: &choices.0,
-                    },
-                )?;
-                response.end()
-            }
+            Self::Message(message) => serialize_callback(
+                serializer,
+                4,
+                &Message {
+                    content: Some(&message.content),
+                    flags: Some(if message.ephemeral { 1 << 6 } else { 0 }),
+                    components: (!message.components.is_empty()).then_some(&message.components),
+                    allowed_mentions: AllowedMentions { parse: [] },
+                },
+            ),
+            Self::Autocomplete(choices) => serialize_callback(
+                serializer,
+                8,
+                &Suggestions {
+                    choices: &choices.0,
+                },
+            ),
+            Self::UpdateMessage(message) => serialize_callback(
+                serializer,
+                7,
+                &Message {
+                    content: message.content.as_deref(),
+                    flags: None,
+                    components: message.components.as_deref(),
+                    allowed_mentions: AllowedMentions { parse: [] },
+                },
+            ),
+            Self::Modal(modal) => serialize_callback(serializer, 9, modal),
         }
     }
+}
+
+fn serialize_callback<S: Serializer>(
+    serializer: S,
+    kind: u8,
+    data: &impl Serialize,
+) -> Result<S::Ok, S::Error> {
+    let mut response = serializer.serialize_struct("InteractionResponse", 2)?;
+    response.serialize_field("type", &kind)?;
+    response.serialize_field("data", data)?;
+    response.end()
 }

@@ -35,7 +35,11 @@
   cap. HTTP adapters own header extraction, read limits, the response deadline
   and delivery deduplication. The dispatcher uses Discord command IDs after
   verification. Initial callbacks support PONG, text replies with mentions
-  disabled, and typed suggestions for a verified autocomplete focus.
+  disabled, and typed suggestions for a verified autocomplete focus. Message
+  action rows support interactive buttons and string or entity selects.
+  Commands and components can open text-input modals using Label components.
+  Signed submissions also accept text inputs in older Action Rows. Component
+  and modal handlers receive verified actor and source IDs with their input.
 - REST uses `ureq` synchronously with the platform TLS trust store, fixed
   Discord v10 origin, disabled redirects, a 10-second deadline and an 8 MiB
   response cap. Resource reads check the returned IDs. Command requests support
@@ -59,6 +63,7 @@
 - [Discord API reference](https://docs.discord.com/developers/reference)
 - [Receiving and responding to interactions](https://docs.discord.com/developers/interactions/receiving-and-responding)
 - [Discord application commands](https://docs.discord.com/developers/interactions/application-commands)
+- [Discord components](https://docs.discord.com/developers/components/reference)
 - [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits)
 - [Discord Gateway](https://docs.discord.com/developers/events/gateway)
 - [Serde custom serialization](https://serde.rs/custom-serialization.html)

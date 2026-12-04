@@ -8,7 +8,7 @@ loaded credentials.
 
 | Cargo feature | Current API |
 | --- | --- |
-| `interactions` | Verify signed HTTP requests, dispatch slash commands by ID, and reply to autocomplete |
+| `interactions` | Verify and dispatch signed slash commands, autocomplete, buttons, selects, and text-input modals |
 | `rest` | Bot-authenticated resource reads, global and guild command management, and Gateway discovery |
 | `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat and Resume. Enables `rest`. |
 
@@ -67,6 +67,14 @@ failures. Deduplicate deliveries by interaction ID before applying side effects.
 Use `CommandDispatcher` to verify and route requests in one call. Register
 handlers at startup with the IDs returned by Discord. Register autocomplete
 handlers separately for commands that declare autocomplete options.
+
+Attach validated `ActionRow` values to a reply with
+`CommandMessage::with_components`. Register buttons and selects with
+`CommandDispatcher::register_component` and text-input submissions with
+`register_modal`. The dispatcher routes these requests by their application-defined
+`CustomId`. Handlers can use the verified actor and source IDs to authorize
+changes to application data. A slash command or component handler can open a
+`Modal`, and component handlers can update their source message.
 
 ### REST and Gateway
 

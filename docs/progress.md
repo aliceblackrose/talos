@@ -89,6 +89,25 @@ also passed `cargo check --features rest --locked`,
 Stable 1.100.1 passed all-feature Clippy, tests, and
 `cargo +stable deny --all-features --locked check advisories licenses sources`.
 
+## Phase 06 — Message components and text-input modals
+
+The interaction feature sends action rows with buttons and string or entity
+select menus. The dispatcher authenticates button and select events and modal
+submissions before invoking handlers by custom ID. Callbacks can update the
+source message or open a text-input modal. Tests exercise the signed command,
+button, and modal sequence, entity and text values, callback serialization,
+and rejection of duplicate IDs or conflicting actor IDs. The implemented modal
+fields are text inputs. Live application checks remain open.
+
+At the `cd18226` baseline plus these changes,
+`cargo test --all-features --locked` (32 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings`
+passed locally on Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0
+also passed `cargo fmt --all -- --check`,
+`cargo test --no-default-features --locked`, `cargo check --features
+interactions --locked`, `cargo build --release --all-features --locked`,
+and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+
 ## Phase 09 — Initial Gateway
 
 The `gateway` feature implements single-shard connection and recovery over

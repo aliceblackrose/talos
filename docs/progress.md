@@ -18,11 +18,12 @@ Live verification is tracked separately.
 - [x] Bounded channel-message attachment uploads and attachment metadata
 - [x] Installation contexts, OAuth2 with PKCE, token refresh, and profile reads
 - [x] Gateway shard selection, Identify quotas, heartbeat, bounded Resume, proxy support, and zlib-stream compression
+- [x] Typed Gateway message creation and deletion, channel, guild member, and guild role dispatches
 - [x] Linux tests, lint, release builds, rustdoc, and dependency checks
 
 ### Remaining implementation
 
-- [ ] Expand typed Gateway dispatch coverage and add zstd-stream compression
+- [ ] Add zstd-stream compression with a decoder that supports an open frame, Rust 1.85, and the dependency license policy
 - [ ] Provide a runnable example that registers and handles a deferred slash command
 
 ### Verification and release
@@ -293,6 +294,15 @@ feature check, the all-feature release build, and rustdoc. Stable passed the
 locked dependency advisory, license, and source checks. In an isolated smoke
 test the actual connector decoded a live compressed Discord Gateway HELLO
 through Cloud's HTTP proxy without bot credentials.
+
+### Typed Gateway dispatches
+
+`Dispatch::typed` decodes message create/delete, channel create/update/delete,
+guild member add/update/remove, and guild role create/update/delete. Unknown
+event names continue to carry their original JSON in `Dispatch::data`.
+Malformed known events return `GatewayError::InvalidPayload`. The loopback
+session tests and a decoder regression test pass in the 59-test Linux suite
+on Rust 1.85 and stable.
 
 ## Transport verification
 

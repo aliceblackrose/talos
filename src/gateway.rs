@@ -2,10 +2,15 @@
 
 mod admission;
 mod compression;
+mod events;
 mod socket;
 pub(crate) use admission::IdentifyAdmission;
 pub use admission::Shard;
 pub use compression::GatewayCompression;
+pub use events::{
+    DispatchData, GuildMemberEvent, GuildMemberRemoveEvent, GuildRoleDeleteEvent, GuildRoleEvent,
+    MessageDeleteEvent,
+};
 #[cfg(test)]
 mod tests;
 
@@ -71,9 +76,11 @@ impl Dispatch {
         if self.name != "MESSAGE_CREATE" {
             return Ok(None);
         }
-        Message::deserialize(&self.data)
-            .map(Some)
-            .map_err(|_| GatewayError::InvalidPayload)
+        self.decode().map(Some)
+    }
+
+    fn decode<'a, T: Deserialize<'a>>(&'a self) -> Result<T, GatewayError> {
+        T::deserialize(&self.data).map_err(|_| GatewayError::InvalidPayload)
     }
 }
 

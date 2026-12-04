@@ -31,7 +31,8 @@ use crate::{
 pub use attachments::{AttachmentUpload, MessageAttachment};
 use commands::CommandOperation;
 pub use commands::{
-    ChatInputCommand, Command, CommandOptionDefinition, CommandScope, RegisteredCommandOption,
+    ChatInputCommand, Command, CommandOptionDefinition, CommandScope, ContextMenuCommand,
+    RegisteredCommandOption,
 };
 use guilds::GuildOperation;
 pub use guilds::{GuildMember, GuildRole, MemberPage, Permissions, RoleDraft};

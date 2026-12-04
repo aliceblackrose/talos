@@ -15,6 +15,46 @@ use crate::{
 const TOKEN: &str = "bot-fixture.only";
 
 #[test]
+fn context_menu_registration_omits_slash_fields_and_preserves_type_and_scope() {
+    use crate::commands::ContextCommandKind;
+
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "POST /api/v10/applications/42/guilds/10/commands HTTP/1.1",
+            request_json: Some(json!({"type":3,"name":"Inspect Message"})),
+            status: "201 Created",
+            headers: "",
+            body: r#"{"id":"80","application_id":"42","guild_id":"10","name":"Inspect Message","type":3,"description":""}"#,
+        },
+        Reply {
+            request_line: "PATCH /api/v10/applications/42/guilds/10/commands/80 HTTP/1.1",
+            request_json: Some(json!({"name":"Read Message"})),
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"80","application_id":"42","guild_id":"10","name":"Read Message","type":3,"description":""}"#,
+        },
+    ]);
+    let scope = CommandScope::Guild(GuildId::new(10).unwrap());
+    let definition =
+        ContextMenuCommand::new(ContextCommandKind::Message, "Inspect Message").unwrap();
+    let registered = client.create_context_command(scope, &definition).unwrap();
+    assert_eq!(registered.kind, 3);
+    let renamed = ContextMenuCommand::new(ContextCommandKind::Message, "Read Message").unwrap();
+    assert_eq!(
+        client
+            .update_context_command(scope, registered.id, &renamed)
+            .unwrap()
+            .name,
+        "Read Message"
+    );
+    assert_eq!(
+        ContextMenuCommand::new(ContextCommandKind::User, "\r\n"),
+        Err(RestError::InvalidCommand)
+    );
+    server.join().unwrap();
+}
+
+#[test]
 fn guild_role_management_preserves_permission_precision_and_targets() {
     use crate::RoleId;
 

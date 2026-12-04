@@ -8,11 +8,11 @@ loaded credentials.
 
 | Area | Current status |
 | --- | --- |
-| Interactions | Signed slash commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
+| Interactions | Signed slash and context-menu commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream transport compression, and typed message-create events. |
-| Verification | 56 all-feature tests pass on Linux. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
-| Remaining | Context-menu commands, additional Gateway event types, non-Linux verification, and release preparation. |
+| Verification | 58 all-feature tests pass on Linux. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
+| Remaining | Additional Gateway event types, non-Linux verification, end-to-end example, and release preparation. |
 
 See the [completion checklist](docs/progress.md#completion-checklist) and
 [verification record](docs/progress.md#transport-verification).
@@ -82,6 +82,8 @@ failures. Deduplicate deliveries by interaction ID before applying side effects.
 Use `CommandDispatcher` to verify and route requests in one call. Register
 handlers at startup with the IDs returned by Discord. Register autocomplete
 handlers separately for commands that declare autocomplete options.
+Use `ContextMenuCommand` to register a user or message context-menu command.
+`register_context_menu` handlers receive the verified actor and typed target.
 
 Attach validated `ActionRow` values to a reply with
 `CommandMessage::with_components`. Register buttons and selects with

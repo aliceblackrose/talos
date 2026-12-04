@@ -4,12 +4,14 @@ use crate::{Application, CommandId, commands::CommandChoice};
 
 use super::{
     ApplicationCommand, Autocomplete, CommandMessage, CommandResponse, ComponentInteraction,
-    ComponentResponse, CustomId, Interaction, InteractionError, InteractionResponse,
-    InteractionVerifier, ModalResponse, ModalSubmission,
+    ComponentResponse, ContextMenuInteraction, CustomId, Interaction, InteractionError,
+    InteractionResponse, InteractionVerifier, ModalResponse, ModalSubmission,
 };
 
 type CommandHandler =
     Box<dyn Fn(&ApplicationCommand) -> Result<CommandResponse, InteractionError> + Send + Sync>;
+type ContextHandler =
+    Box<dyn Fn(&ContextMenuInteraction) -> Result<CommandResponse, InteractionError> + Send + Sync>;
 type AutocompleteHandler =
     Box<dyn Fn(&Autocomplete) -> Result<Vec<CommandChoice>, InteractionError> + Send + Sync>;
 type ComponentHandler =
@@ -24,6 +26,7 @@ type ModalHandler =
 pub struct CommandDispatcher {
     verifier: InteractionVerifier,
     commands: HashMap<CommandId, CommandHandler>,
+    context_menus: HashMap<CommandId, ContextHandler>,
     autocomplete: HashMap<CommandId, AutocompleteHandler>,
     components: HashMap<CustomId, ComponentHandler>,
     modals: HashMap<CustomId, ModalHandler>,
@@ -34,6 +37,7 @@ impl CommandDispatcher {
         Ok(Self {
             verifier: InteractionVerifier::new(application)?,
             commands: HashMap::new(),
+            context_menus: HashMap::new(),
             autocomplete: HashMap::new(),
             components: HashMap::new(),
             modals: HashMap::new(),
@@ -61,7 +65,28 @@ impl CommandDispatcher {
         + Sync
         + 'static,
     ) -> Result<(), InteractionError> {
+        if self.context_menus.contains_key(&id) {
+            return Err(InteractionError::DuplicateHandler);
+        }
         let Entry::Vacant(entry) = self.commands.entry(id) else {
+            return Err(InteractionError::DuplicateHandler);
+        };
+        entry.insert(Box::new(handler));
+        Ok(())
+    }
+
+    pub fn register_context_menu(
+        &mut self,
+        id: CommandId,
+        handler: impl Fn(&ContextMenuInteraction) -> Result<CommandResponse, InteractionError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<(), InteractionError> {
+        if self.commands.contains_key(&id) {
+            return Err(InteractionError::DuplicateHandler);
+        }
+        let Entry::Vacant(entry) = self.context_menus.entry(id) else {
             return Err(InteractionError::DuplicateHandler);
         };
         entry.insert(Box::new(handler));
@@ -164,6 +189,13 @@ impl CommandDispatcher {
                     .get(&input.command().command_id)
                     .ok_or(InteractionError::HandlerNotFound)?;
                 input.respond(handler(&input)?)
+            }
+            Interaction::ContextMenu(input) => {
+                let handler = self
+                    .context_menus
+                    .get(&input.command_id)
+                    .ok_or(InteractionError::HandlerNotFound)?;
+                handler(&input).map(Into::into)
             }
             Interaction::Component(component) => {
                 let handler = self

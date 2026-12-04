@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::value::RawValue;
 
 use crate::{
-    Application, ApplicationId, CommandId, GuildId, InteractionId, MessageId, UserId,
-    commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_name},
+    Application, ApplicationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, Snowflake,
+    UserId,
+    commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_context_name, valid_name},
     credentials::decode_hex,
 };
 
@@ -105,6 +106,7 @@ impl std::error::Error for InteractionError {}
 pub enum Interaction {
     Ping,
     Command(ApplicationCommand),
+    ContextMenu(ContextMenuInteraction),
     Autocomplete(Autocomplete),
     Component(ComponentInteraction),
     ModalSubmit(ModalSubmission),
@@ -116,6 +118,26 @@ pub struct ApplicationCommand {
     pub command_id: CommandId,
     pub name: String,
     pub options: Vec<CommandOption>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ContextTarget {
+    User(UserId),
+    Message {
+        channel_id: ChannelId,
+        message_id: MessageId,
+    },
+}
+
+/// A signed invocation targeting a user or a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ContextMenuInteraction {
+    pub context: InteractionContext,
+    pub command_id: CommandId,
+    pub name: String,
+    pub target: ContextTarget,
 }
 
 /// One command option with its Discord-defined type and JSON value.
@@ -266,6 +288,9 @@ impl WireInteraction<'_> {
                 let command: WireCommand =
                     serde_json::from_str(self.data.ok_or(InteractionError::InvalidPayload)?.get())
                         .map_err(|_| InteractionError::InvalidPayload)?;
+                if self.kind == 2 && matches!(command.kind, 2 | 3) {
+                    return self.context_menu(command).map(Interaction::ContextMenu);
+                }
                 if command.kind != 1 {
                     return Err(InteractionError::UnsupportedInteraction);
                 }
@@ -295,6 +320,39 @@ impl WireInteraction<'_> {
             _ => Err(InteractionError::UnsupportedInteraction),
         }
     }
+
+    fn context_menu(
+        &self,
+        command: WireCommand,
+    ) -> Result<ContextMenuInteraction, InteractionError> {
+        if !valid_context_name(&command.name) || !command.options.is_empty() {
+            return Err(InteractionError::InvalidPayload);
+        }
+        let id = command.target_id.ok_or(InteractionError::InvalidPayload)?;
+        let target = if command.kind == 2 {
+            ContextTarget::User(
+                UserId::new(id.get()).map_err(|_| InteractionError::InvalidPayload)?,
+            )
+        } else {
+            let channel = self.channel.as_ref().map(|channel| channel.id);
+            if matches!((channel, self.channel_id), (Some(left), Some(right)) if left != right) {
+                return Err(InteractionError::InvalidPayload);
+            }
+            ContextTarget::Message {
+                channel_id: channel
+                    .or(self.channel_id)
+                    .ok_or(InteractionError::InvalidPayload)?,
+                message_id: MessageId::new(id.get())
+                    .map_err(|_| InteractionError::InvalidPayload)?,
+            }
+        };
+        Ok(ContextMenuInteraction {
+            context: self.context()?,
+            command_id: command.id,
+            name: command.name,
+            target,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -304,6 +362,8 @@ struct WireInteraction<'a> {
     application_id: ApplicationId,
     id: Option<InteractionId>,
     guild_id: Option<GuildId>,
+    channel_id: Option<ChannelId>,
+    channel: Option<WireChannel>,
     user: Option<WireUser>,
     member: Option<WireMember>,
     message: Option<WireMessage>,
@@ -350,11 +410,17 @@ struct WireMessage {
 }
 
 #[derive(Deserialize)]
+struct WireChannel {
+    id: ChannelId,
+}
+
+#[derive(Deserialize)]
 struct WireCommand {
     id: CommandId,
     name: String,
     #[serde(rename = "type")]
     kind: u8,
+    target_id: Option<Snowflake>,
     #[serde(default)]
     options: Vec<CommandOption>,
 }

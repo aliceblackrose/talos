@@ -10,6 +10,7 @@ Live verification is tracked separately.
 - [x] Typed Discord IDs, application identity, and credential loading
 - [x] Signed HTTP interactions for PING, slash commands, and autocomplete
 - [x] Global and guild slash-command management and dispatch
+- [x] User and message context-menu command management and signed dispatch
 - [x] Buttons, select menus, and text-input modals
 - [x] Deferred replies and original-message and follow-up operations
 - [x] REST rate-limit handling, channel message pagination, and text writes
@@ -21,7 +22,6 @@ Live verification is tracked separately.
 
 ### Remaining implementation
 
-- [ ] Add Discord user and message context-menu commands
 - [ ] Expand typed Gateway dispatch coverage and add zstd-stream compression
 - [ ] Provide a runnable example that registers and handles a deferred slash command
 
@@ -148,8 +148,7 @@ choices and autocomplete. The dispatcher verifies signed requests before
 routing slash commands and autocomplete by command ID. Loopback HTTP verifies
 request methods, paths, update and delete bodies, and response scope and IDs.
 Signed fixtures cover dispatch, rejected requests, invalid autocomplete focus
-and suggestion limits. Context-menu commands and live application checks remain
-open.
+and suggestion limits. Live application checks remain open.
 
 At the `866758e` baseline plus these changes, `cargo fmt --all -- --check`,
 `cargo clippy --all-targets --all-features --locked -- -D warnings`,
@@ -161,6 +160,18 @@ also passed `cargo check --features rest --locked`,
 `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
 Stable 1.100.1 passed all-feature Clippy, tests, and
 `cargo +stable deny --all-features --locked check advisories licenses sources`.
+
+### Context-menu commands
+
+The REST client can create and update user and message context-menu commands
+in guild and global scopes. The verified dispatcher routes these invocation
+types by command ID and passes the caller and target as typed IDs.
+Tests cover registration payloads, signed dispatch, and a conflicting channel
+identity. Live Discord registration remains unverified.
+
+`cargo test --all-features --locked` (58 tests) and all-feature Clippy passed
+on Rust 1.85 and stable. The REST-only and interactions-only feature checks,
+all-feature release build, formatting, and rustdoc passed on Rust 1.85.
 
 ## Phase 05 — Interaction response lifecycle
 

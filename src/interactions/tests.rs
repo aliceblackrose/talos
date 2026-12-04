@@ -19,6 +19,53 @@ const AUTOCOMPLETE: &[u8] = br#"{
 }"#;
 
 #[test]
+fn dispatches_signed_context_menus_and_binds_message_targets_to_the_channel() {
+    let (keys, _) = fixture();
+    let app = Application::new(ApplicationId::new(42).unwrap())
+        .with_interaction_public_key(InteractionPublicKey::from_bytes(*keys.pk));
+    let mut dispatcher = CommandDispatcher::new(&app).unwrap();
+    dispatcher
+        .register_context_menu(CommandId::new(21).unwrap(), |invocation| {
+            assert_eq!(invocation.context.user_id.get(), 25);
+            let content = match invocation.target {
+                ContextTarget::User(user) => format!("User {user}"),
+                ContextTarget::Message {
+                    channel_id,
+                    message_id,
+                } => format!("Channel {channel_id}, message {message_id}"),
+            };
+            Ok(CommandResponse::Message(CommandMessage::new(content)?))
+        })
+        .unwrap();
+    let user = br#"{"type":2,"id":"20","application_id":"42","user":{"id":"25"},"data":{"type":2,"id":"21","name":"Inspect User","target_id":"26"}}"#;
+    let message = r#"{"type":2,"id":"20","application_id":"42","member":{"user":{"id":"25"}},"channel":{"id":"19"},
+        "data":{"type":3,"id":"21","name":"Inspect Message","target_id":"26"}}"#;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        .to_string();
+    let handle =
+        |body: &[u8]| dispatcher.dispatch(&sign(&keys, &timestamp, body), &timestamp, body);
+    assert_eq!(
+        handle(user).unwrap(),
+        InteractionResponse::Message(CommandMessage::new("User 26").unwrap())
+    );
+    assert_eq!(
+        handle(message.as_bytes()).unwrap(),
+        InteractionResponse::Message(CommandMessage::new("Channel 19, message 26").unwrap())
+    );
+    let conflicting = message.replace(
+        r#""channel":{"id":"19"}"#,
+        r#""channel":{"id":"19"},"channel_id":"22""#,
+    );
+    assert_eq!(
+        handle(conflicting.as_bytes()),
+        Err(InteractionError::InvalidPayload)
+    );
+}
+
+#[test]
 fn deferred_callbacks_use_the_discord_visibility_and_update_types() {
     for (callback, expected) in [
         (

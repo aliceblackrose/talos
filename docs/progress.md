@@ -1,5 +1,38 @@
 # Progress ledger
 
+## Completion checklist
+
+Checked items are implemented and verified on Linux at the current checkpoint.
+Live verification is tracked separately.
+
+### Implemented
+
+- [x] Typed Discord IDs, application identity, and credential loading
+- [x] Signed HTTP interactions for PING, slash commands, and autocomplete
+- [x] Global and guild slash-command management and dispatch
+- [x] Buttons, select menus, and text-input modals
+- [x] Deferred replies and original-message and follow-up operations
+- [x] REST rate-limit handling, channel message pagination, and text writes
+- [x] Installation contexts, OAuth2 with PKCE, token refresh, and profile reads
+- [x] Gateway shard selection, Identify quotas, heartbeat, bounded Resume, proxy support, and zlib-stream compression
+- [x] Linux tests, lint, release builds, rustdoc, and dependency checks
+
+### Remaining implementation
+
+- [ ] Add attachment uploads to the message API
+- [ ] Add guild member and role management to the resource API
+- [ ] Add Discord user and message context-menu commands
+- [ ] Expand typed Gateway dispatch coverage and add zstd-stream compression
+- [ ] Provide a runnable example that registers and handles a deferred slash command
+
+### Verification and release
+
+- [ ] Configure test app credentials securely in Cloud
+- [ ] Run authenticated checks in the designated Discord test guild for command registration, signed delivery, follow-ups, and Gateway Identify and Resume
+- [ ] Verify a live OAuth2 authorization and token refresh with the test app
+- [ ] Run and verify Windows and macOS checks
+- [ ] Confirm the project license and verify packaging before any public crate release
+
 ## Phase 01 — Application core
 
 Status: tested on Linux at the branch baseline `696f8e6`, including the

@@ -14,7 +14,8 @@ loaded credentials.
 | Verification | 52 all-feature tests pass on Linux with Rust 1.85 and stable. The connector decoded a live compressed Gateway HELLO. Authenticated Discord checks are waiting for test app credentials in Cloud. |
 | Remaining | Attachment uploads, member and role management, context-menu commands, additional Gateway event types, non-Linux verification, and release preparation. |
 
-See the [progress ledger](docs/progress.md) for test commands and verification details.
+See the [completion checklist](docs/progress.md#completion-checklist) and
+[verification record](docs/progress.md#transport-verification).
 
 ## Discord transports
 

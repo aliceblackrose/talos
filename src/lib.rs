@@ -1,10 +1,17 @@
-//! Transport-independent primitives for Discord applications.
+//! Application-first primitives and optional transports for Discord API v10.
 #![forbid(unsafe_code)]
 
 mod application;
 mod credentials;
 mod error;
 mod id;
+
+#[cfg(feature = "gateway")]
+pub mod gateway;
+#[cfg(feature = "interactions")]
+pub mod interactions;
+#[cfg(feature = "rest")]
+pub mod rest;
 
 pub use application::Application;
 pub use credentials::{BotToken, InteractionPublicKey};

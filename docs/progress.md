@@ -2,8 +2,8 @@
 
 ## Phase 01 — Application core
 
-Status: initial core verified on Linux; locked dependency and environment
-regression gates added, follow-up verification pending.
+Status: tested on Linux at the branch baseline `696f8e6`, including the
+locked dependencies and isolated environment regression cases.
 
 | Acceptance criterion | Evidence | Status |
 | --- | --- | --- |
@@ -14,10 +14,10 @@ regression gates added, follow-up verification pending.
 | Categorized errors | src/error.rs | Verified by initial CI |
 | Wire serialization and malformed input tests | tests/application_core.rs | Six tests passed in initial CI |
 | Type separation | compile-fail doc test | Passed in initial CI |
-| Environment loading | tests/environment.rs | Eleven isolated cases written; pending CI |
-| Documentation | README.md, docs/architecture.md | Updated; initial rustdoc passed |
-| Reproducible dependency resolution | Cargo.lock | Recovered from successful Rust 1.85 CI; locked rerun pending |
-| Advisory, license and source checks | deny.toml, CI | Configured; pending execution |
+| Environment loading | tests/environment.rs | Eleven isolated cases passed locally |
+| Documentation | README.md, docs/architecture.md | Initial CI and local rustdoc passed |
+| Reproducible dependency resolution | Cargo.lock | Locked fetch and build passed at the branch baseline |
+| Advisory, license and source checks | deny.toml, CI | Passed locally with all transport features |
 
 ## Validation evidence
 
@@ -39,8 +39,9 @@ regression gates added, follow-up verification pending.
   on both toolchains; rustfmt reported one subprocess-test layout difference.
   Later core gates were skipped. Applied the reported formatting correction;
   the dependency audit had not completed at the time of this update.
-- Follow-up environment tests, locked CI, and
-  `cargo deny --locked check advisories licenses sources`: pending.
+- On Linux with Rust 1.85.0 at `696f8e6`, locked fetch, formatting, Clippy,
+  tests (including all eleven isolated environment cases), release build and
+  rustdoc passed. This was a local run.
 - Live Discord integration: out of scope for Phase 01. No live credentials used.
 
 ## Exit gates
@@ -52,6 +53,56 @@ license and packaging are deferred until release scope is authorized.
 
 ## Phase 02 — Signed HTTP interactions
 
-Pending Phase 01 exit gates. First vertical slice: verify signed raw HTTP
-requests, reject wrong application IDs and malformed payloads, respond to PING,
-and return one valid application command response.
+The `interactions` feature verifies Ed25519 signatures before parsing,
+checks timestamps and application identity, and builds PONG and slash-command
+text callbacks. Five tests cover signed requests, malformed and tampered
+payloads, timestamp and body limits, invalid keys, and response serialization.
+Hosting and verifying an endpoint in Discord's Developer Portal remain open.
+
+## Phases 03, 04 and 08 — Initial REST, commands and resource reads
+
+The `rest` feature implements application, user, channel, guild and message
+reads, global command listing and registration, and bot Gateway discovery.
+Seven tests cover HTTP routes and JSON, response identity and size limits,
+redirects, overlapping requests, and route and global cooldowns. Command
+options, guild command management, additional resource endpoints and response
+lifecycle operations remain open.
+
+## Phase 09 — Initial Gateway
+
+The `gateway` feature implements single-shard connection and recovery over
+Discord's JSON WebSocket endpoint. Four tests cover a loopback upgrade,
+Identify, READY, heartbeat, reconnect, Resume, shutdown, and rejection of
+invalid identity, URLs and session state. The live public Discord endpoint
+returned a Gateway HELLO over TLS through the environment's existing HTTP
+proxy in a separate credential-free smoke test. The environment refused direct
+TCP to Discord's Gateway. The Gateway connector uses direct TLS. Authenticated
+Gateway, REST and HTTP interaction behavior and non-Linux platforms remain
+unverified. Sharding, compression and automatic reconnect scheduling remain open.
+
+## Transport verification
+
+The working tree based on `696f8e62da234f9bd3d18011ef10698eadbcb90b` passed
+these commands locally on Linux with Rust 1.85.0 and stable 1.100.1.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked
+cargo test --no-default-features --locked
+cargo build --release --all-features --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+```
+
+- The all-features run passed 16 unit tests, seven integration tests and one
+  compile-fail doc test. The default build passed the seven integration tests
+  and the doc test.
+- With Rust 1.85.0, `cargo fetch --locked` passed. The independent
+  `cargo check --features interactions --locked`,
+  `cargo check --features rest --locked`, and
+  `cargo check --features gateway --locked` runs passed.
+- `cargo +stable deny --all-features --locked check advisories licenses sources`
+  passed using cargo-deny 0.22.3. An earlier Ed25519 dependency failed the advisory
+  and license checks and was replaced. The license allowlist was retained.
+- `git diff --check` and the whitespace checks on new source files passed.
+  The checks ran on the checkout of `feat/phase-01-application-core`.

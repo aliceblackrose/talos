@@ -1,15 +1,18 @@
 # Talos
 
-Talos is an application-first Discord API library written in Rust. The initial
-core models application identity, Discord identifiers and explicitly loaded
-credentials without requiring a bot user, Gateway connection or async runtime.
+Talos is an application-first Discord API v10 library written in Rust. The
+default build provides application identity, typed Discord IDs and explicitly
+loaded credentials.
 
-## Status
+## Discord transports
 
-Phase 01 core passed its initial Linux build and test gates; the locked dependency
-and environment regression gates are tracked in the progress ledger.
-It is not a working Discord network client yet. See [the progress ledger](docs/progress.md)
-and [architecture decisions](docs/architecture.md).
+| Cargo feature | Current API |
+| --- | --- |
+| `interactions` | Verify signed HTTP requests, acknowledge PING and reply to slash commands |
+| `rest` | Bot-authenticated application, user, channel, guild and message reads, global command registration, and Gateway discovery |
+| `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat and Resume. Enables `rest`. |
+
+See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
 
 ## Usage
 
@@ -30,17 +33,77 @@ Alternatively, `Application::from_env()` reads the required
 authentication is needed. Never commit or log credentials. Loading configuration
 does not prove that credentials are valid at Discord.
 
+### Signed HTTP interactions
+
+Enable `interactions` and create one verifier at HTTP server startup. Pass
+the original request body and a single value for each Discord signature header
+from your HTTP adapter.
+
+```rust
+use talos::interactions::{
+    CommandMessage, Interaction, InteractionError, InteractionResponse, InteractionVerifier,
+};
+
+fn respond(
+    verifier: &InteractionVerifier,
+    signature: &str,
+    timestamp: &str,
+    body: &[u8],
+) -> Result<InteractionResponse, InteractionError> {
+    match verifier.verify(signature, timestamp, body)? {
+        Interaction::Ping => Ok(InteractionResponse::Pong),
+        Interaction::Command(command) if command.name == "ping" => {
+            Ok(InteractionResponse::Message(CommandMessage::new("Pong!")?))
+        }
+        _ => Err(InteractionError::UnsupportedInteraction),
+    }
+}
+```
+
+Return callbacks as JSON with HTTP 200 within three seconds. Cap the body
+while reading it and use `InteractionError::http_status()` for verification
+failures. Deduplicate deliveries by interaction ID before applying side effects.
+
+### REST and Gateway
+
+Enable `rest` to register the command with a bot token. Calls are synchronous.
+
+```rust
+use talos::{Application, BotToken, rest::{ChatInputCommand, RestClient}};
+
+fn register_ping() -> Result<(), Box<dyn std::error::Error>> {
+    let rest = RestClient::new(&Application::from_env()?, BotToken::from_env()?)?;
+    rest.current_application()?;
+    rest.create_global_command(&ChatInputCommand::new("ping", "Replies with Pong")?)?;
+    Ok(())
+}
+```
+
+Share a single `RestClient` for a bot token so its callers share observed
+rate limits. A rate-limited call returns its cooldown. After a timeout or
+transport failure on registration, check the authoritative command list
+before deciding whether to send another write.
+
+With `gateway` enabled, call `Gateway::discover(&rest, intents)` during
+blocking setup, then drive `Gateway::run` from your async executor. The
+handler receives Discord dispatches and returns `ControlFlow::Continue(())`
+or `ControlFlow::Break(())` to end the session. Keep the handler brief so the
+future can service heartbeats. Inspect the returned outcome and use caller-owned
+backoff before invoking `run` again on a resumable session.
+
 ## Development
 
-Proposed minimum supported Rust version: 1.85 (edition 2024). Install Cargo,
-rustfmt and Clippy through the normal Rust toolchain. Run:
+The minimum Rust version is 1.85 (edition 2024). Install Cargo, rustfmt and
+Clippy through the normal Rust toolchain. Linux builds with `rest` or
+`gateway` also need `pkg-config`, a C toolchain and OpenSSL development files.
 
 ```sh
 cargo fetch --locked
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test --all-features --locked
-cargo build --release --locked
+cargo test --no-default-features --locked
+cargo build --release --all-features --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
 ```
 
@@ -50,7 +113,7 @@ pinned CI tool on stable Rust and run:
 
 ```sh
 cargo install cargo-deny --version 0.22.3 --locked
-cargo deny --locked check advisories licenses sources
+cargo deny --all-features --locked check advisories licenses sources
 ```
 
 The dependency license allowlist is a proposed policy for this private crate,

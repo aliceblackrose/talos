@@ -1,12 +1,10 @@
 # Architecture
 
-## Decisions for Phase 01
+## Application core
 
-- Application identity is the root abstraction. REST, HTTP interactions and
-  Gateway are separate, later transport capabilities.
-- A single library crate uses Rust 2024 with proposed MSRV 1.85. Serde is the
-  only direct runtime dependency; serde_json is test-only. Dependencies and MSRV
-  remain subject to build and security/license review before release.
+- Application identity is the root abstraction. HTTP interactions, REST and
+  Gateway are optional Cargo features in one Rust 2024 library with MSRV 1.85.
+  Only Serde is enabled by default.
 - Discord API v10 is the target. Identifiers are typed nonzero u64 resource
   IDs. JSON serialization emits decimal strings and deserialization accepts
   decimal strings or exact unsigned JSON integers. Zero pagination cursors are
@@ -18,11 +16,9 @@
   implicitly printable. Syntax checks do not verify ownership. Explicit secret
   exposure and ordinary String storage are documented limitations; zeroization
   is not promised.
-- Public keys are parsed as 32 raw bytes; cryptographic key and signature
-  verification are Phase 02 requirements. HTTP startup must reject missing or
-  invalid verification keys.
-- Errors are typed and do not retain raw credential input. Further error
-  categories will be introduced with actual transport behavior.
+- Core public keys are parsed as 32 raw bytes. Constructing an HTTP verifier
+  validates the Ed25519 key before accepting requests.
+- Core and transport errors use typed categories and omit raw credentials.
 - No network operations, async runtime, framework or background workers in core.
 - Environment-loading integration tests use isolated child test processes to avoid
   modifying process-global variables or exposing inherited credentials.
@@ -31,10 +27,37 @@
   MIT, Apache-2.0 and Unicode-3.0 form the initial proposed allowlist; Talos
   remains unpublished without an assigned project license.
 
+## Transport slices
+
+- HTTP interactions use the MIT-licensed `ed25519-compact` verifier over the
+  timestamp and raw body, then bind the parsed interaction to the configured
+  application. The verifier uses a five-minute clock window and a 1 MiB body
+  cap. HTTP adapters own header extraction, read limits, the response deadline
+  and delivery deduplication. Initial callbacks support PONG and text replies
+  with mentions disabled. Command options preserve Discord's JSON values.
+- REST uses `ureq` synchronously with the platform TLS trust store, fixed
+  Discord v10 origin, disabled redirects, a 10-second deadline and an 8 MiB
+  response cap. Resource reads check the returned IDs. Registration supports a
+  global chat input command without options and can replace one of the same
+  name. The client coordinates observed Discord bucket and global cooldowns
+  with one request in flight. Overlapping calls receive `Busy` and callers
+  decide when to retry. Coordination is local to the client. Missing or invalid
+  reset timing on an exhausted bucket triggers a 60-second cooldown.
+- Gateway uses the existing REST identity and session discovery, native TLS,
+  and Soketto WebSocket framing. It accepts direct TLS connections to Discord
+  Gateway hosts. The caller drives the future on its executor. The session
+  binds READY to the configured application, validates the resume host, and
+  tracks the most recent delivered sequence. Connection setup, handshake,
+  writes and heartbeat acknowledgements have deadlines. The initial session
+  supports one shard and uncompressed JSON dispatch. Sharding, compression,
+  reconnect scheduling and typed dispatch payloads are later work.
+
 ## Protocol references
 
 - [Discord API reference](https://docs.discord.com/developers/reference)
 - [Receiving and responding to interactions](https://docs.discord.com/developers/interactions/receiving-and-responding)
+- [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits)
+- [Discord Gateway](https://docs.discord.com/developers/events/gateway)
 - [Serde custom serialization](https://serde.rs/custom-serialization.html)
 
 ## Roadmap

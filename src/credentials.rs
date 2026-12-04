@@ -54,19 +54,20 @@ impl FromStr for InteractionPublicKey {
     type Err = Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        let bytes = value.as_bytes();
-        if bytes.len() != 64 {
-            return Err(Error::InvalidPublicKey);
-        }
-
-        let mut key = [0; 32];
-        for (output, pair) in key.iter_mut().zip(bytes.chunks_exact(2)) {
-            let high = hex_digit(pair[0]).ok_or(Error::InvalidPublicKey)?;
-            let low = hex_digit(pair[1]).ok_or(Error::InvalidPublicKey)?;
-            *output = (high << 4) | low;
-        }
-        Ok(Self(key))
+        decode_hex(value).map(Self).ok_or(Error::InvalidPublicKey)
     }
+}
+
+pub(crate) fn decode_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
+    let bytes = value.as_bytes();
+    if bytes.len() != N * 2 {
+        return None;
+    }
+    let mut decoded = [0; N];
+    for (output, pair) in decoded.iter_mut().zip(bytes.chunks_exact(2)) {
+        *output = (hex_digit(pair[0])? << 4) | hex_digit(pair[1])?;
+    }
+    Some(decoded)
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {

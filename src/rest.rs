@@ -236,8 +236,10 @@ impl RestClient {
         })?;
         limits.check(route, Instant::now())?;
         let url = format!("{}{}", self.base, route.path());
+        let method = route.method();
+        let empty_put = body.is_none() && method == Method::PUT;
         let request = Request::builder()
-            .method(route.method())
+            .method(method)
             .uri(url)
             .header(header::AUTHORIZATION, &self.authorization);
         let mut response = match body {
@@ -247,9 +249,17 @@ impl RestClient {
                     .body(body)
                     .map_err(|_| RestError::Transport)?,
             ),
-            None => self
-                .agent
-                .run(request.body(()).map_err(|_| RestError::Transport)?),
+            None => {
+                // ureq's HTTP/1.1 PUT defaults to chunked framing without an
+                // explicit length. Role grants have an empty request body.
+                let request = if empty_put {
+                    request.header(header::CONTENT_LENGTH, "0")
+                } else {
+                    request
+                };
+                self.agent
+                    .run(request.body(()).map_err(|_| RestError::Transport)?)
+            }
         }
         .map_err(request_error)?;
 

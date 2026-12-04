@@ -208,7 +208,8 @@ fn fixture(replies: Vec<Reply>) -> (RestClient, JoinHandle<()>) {
             assert_ne!(reader.read_line(&mut line).unwrap(), 0);
             assert_eq!(line.trim_end(), reply.request_line);
             let mut auth = None;
-            let mut content_length = 0;
+            let mut content_length = None;
+            let mut uses_transfer_encoding = false;
             loop {
                 line.clear();
                 assert_ne!(reader.read_line(&mut line).unwrap(), 0);
@@ -220,16 +221,23 @@ fn fixture(replies: Vec<Reply>) -> (RestClient, JoinHandle<()>) {
                     auth = Some(value.trim().to_owned());
                 }
                 if name.eq_ignore_ascii_case("content-length") {
-                    content_length = value.trim().parse().unwrap();
+                    content_length = Some(value.trim().parse().unwrap());
+                }
+                if name.eq_ignore_ascii_case("transfer-encoding") {
+                    uses_transfer_encoding = true;
                 }
             }
             assert_eq!(auth.as_deref(), Some("Bot bot-fixture.only"));
             if let Some(expected) = reply.request_json {
-                let mut body = vec![0; content_length];
+                let mut body = vec![0; content_length.unwrap()];
                 reader.read_exact(&mut body).unwrap();
                 assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
             } else {
-                assert_eq!(content_length, 0);
+                assert_eq!(content_length.unwrap_or(0), 0);
+                if reply.request_line.starts_with("PUT ") {
+                    assert_eq!(content_length, Some(0));
+                    assert!(!uses_transfer_encoding);
+                }
             }
             write!(
                 stream,

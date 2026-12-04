@@ -220,3 +220,19 @@ fn a_server_requested_heartbeat_near_the_tick_has_time_to_be_acknowledged() {
         Err(GatewayError::HeartbeatTimeout)
     );
 }
+
+#[test]
+fn message_dispatches_decode_into_the_rest_message_model() {
+    let mut event = Dispatch {
+        name: "MESSAGE_CREATE".into(),
+        sequence: 12,
+        data: json!({"id":"80","channel_id":"71","author":{"id":"24","username":"fixture"},"content":"hello"}),
+    };
+    let message = event.message_create().unwrap().unwrap();
+    assert_eq!(message.id.get(), 80);
+    assert_eq!(message.channel_id.get(), 71);
+    event.data = json!({"content":"missing message identity"});
+    assert_eq!(event.message_create(), Err(GatewayError::InvalidPayload));
+    event.name = "RESUMED".into();
+    assert_eq!(event.message_create(), Ok(None));
+}

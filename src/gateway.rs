@@ -22,7 +22,7 @@ use soketto::connection::Sender;
 
 use crate::{
     ApplicationId,
-    rest::{RestClient, RestError},
+    rest::{Message, RestClient, RestError},
 };
 use socket::{Connection, GatewayHost, before};
 
@@ -60,6 +60,18 @@ pub struct Dispatch {
     pub data: Value,
 }
 
+impl Dispatch {
+    /// Decodes a MESSAGE_CREATE dispatch using Discord's message object.
+    pub fn message_create(&self) -> Result<Option<Message>, GatewayError> {
+        if self.name != "MESSAGE_CREATE" {
+            return Ok(None);
+        }
+        Message::deserialize(&self.data)
+            .map(Some)
+            .map_err(|_| GatewayError::InvalidPayload)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Recovery {
@@ -84,6 +96,11 @@ pub enum GatewayError {
     Handshake,
     TimedOut,
     Transport,
+    ProxyConfiguration,
+    ProxyHandshake,
+    ProxyRejected {
+        status: u16,
+    },
     InvalidPayload,
     IdentityMismatch,
     Randomness,
@@ -116,6 +133,14 @@ impl fmt::Display for GatewayError {
             Self::Handshake => f.write_str("Discord Gateway WebSocket handshake failed"),
             Self::TimedOut => f.write_str("Discord Gateway operation timed out"),
             Self::Transport => f.write_str("Discord Gateway transport failed"),
+            Self::ProxyConfiguration => {
+                f.write_str("Discord Gateway requires a valid HTTP CONNECT proxy configuration")
+            }
+            Self::ProxyHandshake => f.write_str("Discord Gateway HTTP CONNECT handshake failed"),
+            Self::ProxyRejected { status } => write!(
+                f,
+                "Discord Gateway HTTP CONNECT proxy returned HTTP {status}"
+            ),
             Self::InvalidPayload => f.write_str("invalid Discord Gateway payload"),
             Self::IdentityMismatch => {
                 f.write_str("Discord Gateway authenticated another application")

@@ -152,9 +152,30 @@ Identify, READY, heartbeat, reconnect, Resume, shutdown, and rejection of
 invalid identity, URLs and session state. The live public Discord endpoint
 returned a Gateway HELLO over TLS through the environment's existing HTTP
 proxy in a separate credential-free smoke test. The environment refused direct
-TCP to Discord's Gateway. The Gateway connector uses direct TLS. Authenticated
-Gateway, REST and HTTP interaction behavior and non-Linux platforms remain
+TCP to Discord's Gateway. At that point the Gateway connector used direct
+TLS. Authenticated Gateway, REST and HTTP interaction behavior and non-Linux platforms remain
 unverified. Sharding, compression and automatic reconnect scheduling remain open.
+
+### Gateway HTTP proxy and message events
+
+The connector now opens HTTP CONNECT tunnels with standard environment proxy
+configuration and `NO_PROXY` support. The connection still validates the
+Discord host over TLS. Local tests cover the CONNECT request, proxy
+authentication and rejection, bypass, and malformed responses.
+`Dispatch::message_create` decodes the typed message payload and preserves
+raw dispatch access for other events.
+
+At the `7d5ff8b` baseline plus these changes, the actual connector received
+a live Discord Gateway HELLO via Cloud's configured HTTP proxy in an
+isolated smoke test. The connection used TLS and no bot credentials.
+`cargo test --all-features --locked` (43 tests) and
+`cargo clippy --all-targets --all-features --locked -- -D warnings` passed on
+Linux with Rust 1.85.0 and stable 1.100.1. Rust 1.85.0 also passed
+`cargo fetch --locked`, `cargo fmt --all -- --check`,
+`cargo test --no-default-features --locked`, `cargo check --features gateway --locked`,
+`cargo build --release --all-features --locked`, and
+`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked`.
+Stable passed `cargo +stable deny --all-features --locked check advisories licenses sources`.
 
 ## Transport verification
 

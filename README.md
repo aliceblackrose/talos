@@ -11,7 +11,7 @@ loaded credentials.
 | `interactions` | Verify and dispatch signed slash commands, autocomplete, buttons, selects, and text-input modals |
 | `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
-| `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat and Resume. Enables `rest`. |
+| `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat, Resume, and HTTP CONNECT proxy support. Enables `rest`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
 
@@ -114,6 +114,10 @@ handler receives Discord dispatches and returns `ControlFlow::Continue(())`
 or `ControlFlow::Break(())` to end the session. Keep the handler brief so the
 future can service heartbeats. Inspect the returned outcome and use caller-owned
 backoff before invoking `run` again on a resumable session.
+The Gateway honors the environment's HTTP CONNECT proxy and `NO_PROXY`
+settings. TLS validates the Discord host whether the connection is direct or
+tunneled. Use `Dispatch::message_create` to decode message creation events
+into the same message type returned by REST.
 
 ### Installation and OAuth2
 

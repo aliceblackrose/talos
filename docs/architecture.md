@@ -60,13 +60,15 @@
   Pending state expires after ten minutes and belongs to the caller's
   server-side session. Token and client-secret Debug output omits secrets.
 - Gateway uses the existing REST identity and session discovery, native TLS,
-  and Soketto WebSocket framing. It accepts direct TLS connections to Discord
-  Gateway hosts. The caller drives the future on its executor. The session
+  and Soketto WebSocket framing. It connects directly or over a configured
+  HTTP CONNECT proxy, then validates the Discord host over TLS. Proxy bypass
+  follows `NO_PROXY`. The caller drives the future on its executor. The session
   binds READY to the configured application, validates the resume host, and
   tracks the most recent delivered sequence. Connection setup, handshake,
   writes and heartbeat acknowledgements have deadlines. The initial session
-  supports one shard and uncompressed JSON dispatch. Sharding, compression,
-  reconnect scheduling and typed dispatch payloads are later work.
+  supports one shard and uncompressed JSON dispatch. Message creation dispatches
+  can use the REST message type. Sharding, compression, reconnect scheduling,
+  and decoding additional dispatch types remain open.
 
 ## Protocol references
 

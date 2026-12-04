@@ -24,6 +24,8 @@ use ureq::http::Uri;
 use super::{Frame, GatewayError, Recovery};
 use crate::API_VERSION;
 
+mod proxy;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_UPGRADE_BYTES: usize = 16 * 1024;
 const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
@@ -73,9 +75,12 @@ pub(super) struct Connection<T> {
 impl Connection<UpgradeIo<TlsStream<TcpStream>>> {
     pub(super) async fn connect(host: &GatewayHost) -> Result<Self, GatewayError> {
         before(Instant::now() + CONNECT_TIMEOUT, async {
-            let stream = TcpStream::connect((host.0.as_str(), 443))
-                .await
-                .map_err(|_| GatewayError::Transport)?;
+            let stream = match proxy::from_environment(host)? {
+                Some(proxy) => proxy::connect(host, &proxy).await?,
+                None => TcpStream::connect((host.0.as_str(), 443))
+                    .await
+                    .map_err(|_| GatewayError::Transport)?,
+            };
             let tls = async_native_tls::connect(host.0.as_str(), stream)
                 .await
                 .map_err(|_| GatewayError::Handshake)?;

@@ -1060,6 +1060,7 @@ dependencies = [
  "ed25519-compact",
  "futures-util",
  "getrandom 0.4.3",
+ "httparse",
  "serde",
  "serde_json",
  "sha2",

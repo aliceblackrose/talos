@@ -104,6 +104,24 @@ also passed `cargo check --features rest --locked`,
 Stable 1.100.1 passed all-feature Clippy, tests, and
 `cargo +stable deny --all-features --locked check advisories licenses sources`.
 
+## Phase 05 — Interaction response lifecycle
+
+Command, component, and modal handlers can defer replies. Component handlers can
+also defer an update to the source message. The optional interaction-webhook
+client handles the original response and follow-up message lifecycle with an
+opaque, expiring credential from the signed event. Loopback tests exercise the
+defer-to-edit-to-follow-up sequence, rejection of cross-application credentials,
+response identity checks, and rate-limit handling. Authenticated Discord
+verification requires a configured test application and guild.
+
+At the `7bcf7e5` baseline plus these changes, `cargo test --all-features
+--locked` (47 tests) and `cargo clippy --all-targets --all-features --locked
+-- -D warnings` passed on Rust 1.85 and stable. Rust 1.85 also passed
+`cargo fmt --all -- --check`, `cargo test --no-default-features --locked`,
+`cargo check --features interactions --locked`, the all-feature release build,
+and warning-free rustdoc. Stable passed `cargo deny --all-features --locked
+check advisories licenses sources`.
+
 ## Phase 06 — Message components and text-input modals
 
 The interaction feature sends action rows with buttons and string or entity

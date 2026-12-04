@@ -5,7 +5,7 @@ use crate::{Application, CommandId, commands::CommandChoice};
 use super::{
     ApplicationCommand, Autocomplete, CommandMessage, CommandResponse, ComponentInteraction,
     ComponentResponse, CustomId, Interaction, InteractionError, InteractionResponse,
-    InteractionVerifier, ModalSubmission,
+    InteractionVerifier, ModalResponse, ModalSubmission,
 };
 
 type CommandHandler =
@@ -15,7 +15,7 @@ type AutocompleteHandler =
 type ComponentHandler =
     Box<dyn Fn(&ComponentInteraction) -> Result<ComponentResponse, InteractionError> + Send + Sync>;
 type ModalHandler =
-    Box<dyn Fn(&ModalSubmission) -> Result<CommandMessage, InteractionError> + Send + Sync>;
+    Box<dyn Fn(&ModalSubmission) -> Result<ModalResponse, InteractionError> + Send + Sync>;
 
 /// Verifies signed requests for one application and routes to registered handlers.
 ///
@@ -91,6 +91,17 @@ impl CommandDispatcher {
         + Sync
         + 'static,
     ) -> Result<(), InteractionError> {
+        self.register_modal_response(id, move |modal| handler(modal).map(ModalResponse::Message))
+    }
+
+    pub fn register_modal_response(
+        &mut self,
+        id: CustomId,
+        handler: impl Fn(&ModalSubmission) -> Result<ModalResponse, InteractionError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<(), InteractionError> {
         let Entry::Vacant(entry) = self.modals.entry(id) else {
             return Err(InteractionError::DuplicateHandler);
         };
@@ -121,7 +132,24 @@ impl CommandDispatcher {
         timestamp: &str,
         body: &[u8],
     ) -> Result<InteractionResponse, InteractionError> {
-        match self.verifier.verify(signature, timestamp, body)? {
+        self.route(self.verifier.verify(signature, timestamp, body)?)
+    }
+
+    #[cfg(feature = "interaction-webhooks")]
+    pub fn dispatch_with_token(
+        &self,
+        signature: &str,
+        timestamp: &str,
+        body: &[u8],
+    ) -> Result<(InteractionResponse, Option<super::InteractionToken>), InteractionError> {
+        let verified = self
+            .verifier
+            .verify_with_token(signature, timestamp, body)?;
+        Ok((self.route(verified.interaction)?, verified.token))
+    }
+
+    fn route(&self, interaction: Interaction) -> Result<InteractionResponse, InteractionError> {
+        match interaction {
             Interaction::Ping => Ok(InteractionResponse::Pong),
             Interaction::Command(command) => {
                 let handler = self
@@ -149,7 +177,7 @@ impl CommandDispatcher {
                     .modals
                     .get(&modal.custom_id)
                     .ok_or(InteractionError::HandlerNotFound)?;
-                handler(&modal).map(InteractionResponse::Message)
+                handler(&modal).map(Into::into)
             }
         }
     }

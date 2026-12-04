@@ -9,6 +9,7 @@ loaded credentials.
 | Cargo feature | Current API |
 | --- | --- |
 | `interactions` | Verify and dispatch signed slash commands, autocomplete, buttons, selects, and text-input modals |
+| `interaction-webhooks` | Edit and delete an original interaction response, and create, read, edit, or delete follow-ups |
 | `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
 | `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat, Resume, and HTTP CONNECT proxy support. Enables `rest`. |
@@ -76,6 +77,21 @@ Attach validated `ActionRow` values to a reply with
 `CustomId`. Handlers can use the verified actor and source IDs to authorize
 changes to application data. A slash command or component handler can open a
 `Modal`, and component handlers can update their source message.
+
+### Deferred replies and follow-ups
+
+Return `CommandResponse::Deferred(DeferredVisibility::Public)` or use
+`DeferredVisibility::Ephemeral` to acknowledge work that will outlast
+Discord's three-second response deadline. Enable `interaction-webhooks` for
+`CommandDispatcher::dispatch_with_token`, which returns the callback and an
+opaque credential extracted from the verified request.
+
+After delivering the initial callback, start an `InteractionWebhooks` response
+session with `after_callback`. Finish a deferred original using
+`edit_original`, then call `create_followup` for additional messages. The
+session also supports reading, editing, and deleting original and follow-up
+messages. The credential expires within 15 minutes of the verified event.
+This client uses the interaction credential and works without bot credentials.
 
 ### REST and Gateway
 

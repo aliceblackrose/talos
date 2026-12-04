@@ -3,6 +3,10 @@
 mod commands;
 mod messages;
 mod rate_limits;
+#[cfg(feature = "interaction-webhooks")]
+mod webhooks;
+#[cfg(feature = "interaction-webhooks")]
+pub use webhooks::{InteractionResponseSession, InteractionWebhooks, WebhookError};
 #[cfg(test)]
 mod tests;
 

@@ -40,6 +40,15 @@
   Commands and components can open text-input modals using Label components.
   Signed submissions also accept text inputs in older Action Rows. Component
   and modal handlers receive verified actor and source IDs with their input.
+- Deferred callbacks carry only the supported visibility flag. The optional
+  interaction-webhook client consumes credentials from authenticated deliveries
+  and binds them to the configured application. The lifetime is bounded by the
+  signed timestamp and interaction creation time. Webhook routes use libcurl
+  with per-handle wire tracing disabled because Discord puts the credential in
+  the request path. The existing rate-limit coordinator keys these requests
+  by interaction ID. Once the adapter delivers a deferred acknowledgement, the
+  response session requires an explicit original-message edit before creating
+  a follow-up.
 - REST uses `ureq` synchronously with the platform TLS trust store, fixed
   Discord v10 origin, disabled redirects, a 10-second deadline and an 8 MiB
   response cap. Resource reads check the returned IDs. Command requests support

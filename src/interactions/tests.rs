@@ -18,6 +18,60 @@ const AUTOCOMPLETE: &[u8] = br#"{
     ]}
 }"#;
 
+#[test]
+fn deferred_callbacks_use_the_discord_visibility_and_update_types() {
+    for (callback, expected) in [
+        (
+            InteractionResponse::Deferred(DeferredVisibility::Public),
+            json!({"type":5}),
+        ),
+        (
+            InteractionResponse::Deferred(DeferredVisibility::Ephemeral),
+            json!({"type":5,"data":{"flags":64}}),
+        ),
+        (InteractionResponse::DeferredUpdate, json!({"type":6})),
+    ] {
+        assert_eq!(serde_json::to_value(callback).unwrap(), expected);
+    }
+}
+
+#[cfg(feature = "interaction-webhooks")]
+#[test]
+fn rejects_unsafe_or_expired_verified_interaction_tokens() {
+    let (keys, verifier) = fixture();
+    let snowflake = ((NOW * 1000 - 1_420_070_400_000) << 22).to_string();
+    let body = std::str::from_utf8(COMMAND)
+        .unwrap()
+        .replace(r#""20""#, &format!(r#""{snowflake}""#));
+    let now = UNIX_EPOCH + Duration::from_secs(NOW);
+    let verify = |payload: &str| {
+        verifier.verify_with_token_at(
+            &sign(&keys, TIMESTAMP, payload.as_bytes()),
+            TIMESTAMP,
+            payload.as_bytes(),
+            now,
+        )
+    };
+    let token = verify(&body).unwrap().token.unwrap();
+    assert!(token.expires_in() > Duration::from_secs(899));
+    for bad_token in [
+        "",
+        "..",
+        "../escape",
+        "percent%2Fescape",
+        "credential?query",
+    ] {
+        assert!(matches!(
+            verify(&body.replace("fixture-only", bad_token)),
+            Err(InteractionError::InvalidPayload)
+        ));
+    }
+    assert!(matches!(
+        verify(std::str::from_utf8(COMMAND).unwrap()),
+        Err(InteractionError::ExpiredToken)
+    ));
+}
+
 fn fixture() -> (KeyPair, InteractionVerifier) {
     let keys = KeyPair::from_seed(Seed::new([23; 32]));
     let app = Application::new(ApplicationId::new(42).unwrap())

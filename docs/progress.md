@@ -27,10 +27,41 @@ revisions. The release checklist applies to this candidate.
 | Webhooks | Loopback tests cover the deferred acknowledgement lifecycle, original and follow-up routes, application binding, expiry, mention controls, identity checks, and cooldowns. The smoke adapter test verifies a synthetic signed PING and a single queued delivery across repeated requests. |
 | REST | Loopback tests cover command scopes and resource IDs, messages and cursors, uploads, members and roles, redirects, concurrent calls, response limits, and rate limits. New tests cover command kind before PATCH, server retry timing, and a dropped response after POST without replay. |
 | Installation and OAuth2 | Local tests cover install links, PKCE, issuer, state, expiry, public and confidential requests, scope narrowing, refresh rotation, malformed scope responses, and callback parsing. Discord authorization metadata confirms S256, issuer `https://discord.com`, and client authentication methods. |
-| Gateway | Deterministic reservations and loopback WebSockets cover quota, buckets, stale discovery, shard identity, Identify, READY, heartbeats, Resume, and cleanup. Tests also cover HTTP CONNECT, bypass, raw and typed dispatches, and bounded zlib and Zstd decoding. |
+| Gateway | Deterministic reservations and loopback WebSockets cover quota, buckets, stale discovery, shard identity, Identify, READY, heartbeats, Resume, and cleanup. Tests also cover HTTP CONNECT, bypass, Gateway URL validation including invalid ports, raw and typed dispatches, and bounded zlib and Zstd decoding. |
 | Packaging and CI | The candidate retains the feature graph, lockfile, MSRV, synchronous REST, and runtime-independent Gateway. CI adds checks for isolated feature builds and verifies Cargo packaging on stable Linux. |
 
 Protocol sources are linked in the [architecture guide](architecture.md).
+
+## Candidate gates
+
+The Linux review passed locked fetch, formatting, and all-feature Clippy.
+All-feature tests passed on Rust 1.85.0 and stable 1.100.1 (69 tests).
+On Rust 1.85.0, the no-default-features suite passed (9 tests), the example
+suite passed (3 tests), and all isolated feature checks passed.
+The pinned cargo-deny 0.22.3 passed advisories, licenses, and sources on stable.
+
+```sh
+cargo fetch --locked
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked
+cargo test --no-default-features --locked
+cargo test --examples --all-features --locked
+cargo check --no-default-features --locked
+for feature in interactions interaction-webhooks rest oauth2 gateway gateway-zstd; do
+    cargo check --no-default-features --features "$feature" --locked
+done
+cargo build --release --all-features --locked
+RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features --locked
+cargo deny --all-features --locked check advisories licenses sources
+cargo package --all-features --locked
+git diff --check
+```
+
+The branch workflow reports exact results by revision, including release
+build, rustdoc, and package verification. Match the run's head SHA to the
+candidate revision before using it as release evidence.
+[Candidate CI](https://github.com/aliceblackrose/talos/actions/workflows/ci.yml?query=branch%3Afeat%2Ftalos-v0.1.0-rc)
 
 ## Live verification
 

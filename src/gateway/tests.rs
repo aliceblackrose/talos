@@ -346,6 +346,8 @@ fn rejects_untrusted_gateway_urls_and_ready_identity() {
         "wss://evil.invalid/gateway.discord.gg",
         "wss://name@gateway.discord.gg",
         "wss://gateway.discord.gg:8443",
+        "wss://gateway.discord.gg:65536",
+        "wss://gateway.discord.gg:invalid",
         "wss://gateway.discord.gg/?encoding=etf",
         "wss://gateway.discord.gg/#fragment",
     ] {
@@ -354,6 +356,7 @@ fn rejects_untrusted_gateway_urls_and_ready_identity() {
             "{url}"
         );
     }
+    assert!(GatewayHost::parse("wss://gateway.discord.gg:443").is_ok());
     let rest = rest();
     let mut gateway = gateway(&rest);
     let wrong_ready = serde_json::from_value(json!({"op":0,"s":1,"t":"READY","d":{

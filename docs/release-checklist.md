@@ -7,8 +7,9 @@ Use the [progress ledger](progress.md) for evidence and the
   Rust 2024 manifest with MSRV 1.85.
 - [x] Confirm the MIT and Apache-2.0 licenses, committed lockfile, and
   `publish = false`.
-- [ ] Verify the locked feature builds, lint, examples, unit and loopback
-  tests, release build, rustdoc, dependency policy, and package on the candidate.
+- [x] Verify the locked feature builds, lint, examples, unit and loopback
+  tests, and dependency policy on Linux.
+- [ ] Verify the release build, rustdoc, and package on the final revision.
 - [ ] Verify the candidate CI matrix on Linux (Rust 1.85 and stable), Windows
   (stable), and macOS (stable).
 - [ ] Verify command registration in the dedicated guild and signed PING and

@@ -15,7 +15,7 @@
 - Provide an executor-independent Gateway with shard coordination, bounded
   Resume, an HTTP CONNECT proxy, typed dispatches, zlib-stream, and optional
   zstd-stream. Accept a full idle Identify quota and preserve reservations
-  across concurrent discovery and local expiry.
+  across concurrent discovery and local expiry. Reject malformed Gateway ports.
 - Exercise each optional Cargo feature in CI and verify the locked package.
   Rust 1.85 and edition 2024 are supported.
 

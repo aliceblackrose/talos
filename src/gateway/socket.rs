@@ -53,10 +53,10 @@ impl GatewayHost {
                 });
         if !is_gateway
             || uri.scheme_str() != Some("wss")
-            || uri
-                .authority()
-                .is_none_or(|authority| authority.as_str().contains('@'))
-            || uri.port().is_some_and(|port| port.as_u16() != 443)
+            || uri.authority().is_none_or(|authority| {
+                authority.as_str().contains('@')
+                    || (authority.as_str() != authority.host() && authority.port_u16() != Some(443))
+            })
             || uri.path() != "/"
             || uri.query().is_some()
             || url.contains('#')

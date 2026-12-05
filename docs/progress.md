@@ -28,7 +28,7 @@ revisions. The release checklist applies to this candidate.
 | REST | Loopback tests cover command scopes and resource IDs, messages and cursors, uploads, members and roles, redirects, concurrent calls, response limits, and rate limits. New tests cover command kind before PATCH, server retry timing, and a dropped response after POST without replay. |
 | Installation and OAuth2 | Local tests cover install links, PKCE, issuer, state, expiry, public and confidential requests, scope narrowing, refresh rotation, malformed scope responses, and callback parsing. Discord authorization metadata confirms S256, issuer `https://discord.com`, and client authentication methods. |
 | Gateway | Deterministic reservations and loopback WebSockets cover quota, buckets, stale discovery, shard identity, Identify, READY, heartbeats, Resume, and cleanup. Tests also cover HTTP CONNECT, bypass, Gateway URL validation including invalid ports, raw and typed dispatches, and bounded zlib and Zstd decoding. |
-| Packaging and CI | The candidate retains the feature graph, lockfile, MSRV, synchronous REST, and runtime-independent Gateway. CI adds checks for isolated feature builds and verifies Cargo packaging on stable Linux. |
+| Packaging and CI | The candidate retains the feature graph, lockfile, MSRV, synchronous REST, and runtime-independent Gateway. CI checks isolated feature builds, verifies Cargo packaging on stable Linux, and pins checkout to a release using Node.js 24. |
 
 Protocol sources are linked in the [architecture guide](architecture.md).
 
@@ -39,6 +39,10 @@ All-feature tests passed on Rust 1.85.0 and stable 1.100.1 (69 tests).
 On Rust 1.85.0, the no-default-features suite passed (9 tests), the example
 suite passed (3 tests), and all isolated feature checks passed.
 The pinned cargo-deny 0.22.3 passed advisories, licenses, and sources on stable.
+The Rust 1.85.0 release build, warning-free rustdoc, and crate packaging
+also passed. The crate contained both licenses, the expected sources and
+examples, and a byte-identical copy of the committed lockfile. Review found
+no configured credential values or generated build files in the archive.
 
 ```sh
 cargo fetch --locked
@@ -71,7 +75,9 @@ candidate revision before using it as release evidence.
   requests to `/applications/@me` and `/users/@me` also returned 401.
 - [ ] Command registration and signed delivery. Registration stopped at the
   identity check. No test command ID or public HTTPS endpoint was available in
-  Cloud. The synthetic smoke test does not establish Discord delivery.
+  Cloud. Synthetic signed fixtures cover PING and deferred acknowledgement.
+  The running example rejected an unsigned loopback POST with HTTP 401 and
+  an unsupported GET with HTTP 404.
 - [ ] Authenticated Gateway Identify and Resume. The example stopped at REST
   authentication before connecting to the Gateway. Live compression variants
   and shard coordination remain unverified.

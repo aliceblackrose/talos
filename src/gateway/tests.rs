@@ -195,6 +195,38 @@ fn identify_admission_separates_concurrency_buckets_and_preserves_spent_quota() 
 }
 
 #[test]
+fn identify_accepts_a_full_quota_with_no_active_reset_timer() {
+    let now = Instant::now();
+    let shard = Shard::single();
+    let mut admission = IdentifyAdmission::default();
+    let mut limit = SessionStartLimit {
+        total: 1,
+        remaining: 1,
+        reset_after: 0,
+        max_concurrency: 1,
+    };
+    admission.observe(shard, &limit, now).unwrap();
+    admission.reserve(shard, now).unwrap();
+    admission.observe(shard, &limit, now).unwrap();
+    assert!(matches!(
+        admission.reserve(shard, now),
+        Err(GatewayError::SessionStartLimited { .. })
+    ));
+    assert_eq!(
+        admission
+            .reserve(shard, now + Duration::from_secs(60))
+            .err(),
+        Some(GatewayError::IdentifyRequired)
+    );
+
+    limit.remaining = 0;
+    assert_eq!(
+        admission.observe(shard, &limit, now),
+        Err(GatewayError::InvalidDiscovery)
+    );
+}
+
+#[test]
 fn readiness_cannot_bind_a_session_to_the_wrong_shard() {
     let rest = rest();
     let mut gateway = gateway(&rest);

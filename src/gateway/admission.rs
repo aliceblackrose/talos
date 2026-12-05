@@ -7,6 +7,7 @@ use crate::{GuildId, rest::SessionStartLimit};
 
 use super::GatewayError;
 
+const IDLE_DISCOVERY_LIFETIME: Duration = Duration::from_secs(60);
 const IDENTIFY_INTERVAL: Duration = Duration::from_secs(5);
 // Reserve through the write deadline even if the socket handoff is cancelled.
 const IDENTIFY_RESERVATION: Duration = IDENTIFY_INTERVAL.saturating_add(super::WRITE_TIMEOUT);
@@ -75,9 +76,15 @@ impl IdentifyAdmission {
         if limit.total == 0 || limit.remaining > limit.total || limit.max_concurrency == 0 {
             return Err(GatewayError::InvalidDiscovery);
         }
+        let reset_after = match limit.reset_after {
+            // A full quota can be reported before a reset countdown starts.
+            // Let Identify proceed briefly, then require fresh discovery.
+            0 if limit.remaining == limit.total => IDLE_DISCOVERY_LIFETIME,
+            0 => return Err(GatewayError::InvalidDiscovery),
+            milliseconds => Duration::from_millis(milliseconds),
+        };
         let reset = now
-            .checked_add(Duration::from_millis(limit.reset_after))
-            .filter(|reset| *reset > now)
+            .checked_add(reset_after)
             .ok_or(GatewayError::InvalidDiscovery)?;
         self.bucket_ready.retain(|_, ready| *ready > now);
         if let Some(window) = self.window.as_mut() {

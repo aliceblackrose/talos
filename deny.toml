@@ -2,6 +2,10 @@
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+exceptions = [
+    { crate = "zstd-safe@8.2.0", allow = ["BSD-3-Clause"] },
+    { crate = "zstd-sys@2.1.2", allow = ["BSD-3-Clause"] },
+]
 private = { ignore = true }
 
 [sources]

@@ -77,10 +77,10 @@
   writes and heartbeat acknowledgements have deadlines. Shards sharing a
   REST client coordinate the Identify budget and concurrency buckets. READY
   is checked against the configured shard. Resume retries are bounded and
-  fresh Identify requires discovery. Message creation dispatches can use the
-  REST message type. Optional zlib-stream compression keeps one inflater per
-  socket and bounds both the compressed and decompressed packet. Additional
-  dispatch types and zstd transport compression remain open.
+  fresh Identify requires discovery. Typed dispatches reuse REST types for
+  message, channel, member, and role data. Optional zlib-stream and
+  zstd-stream compression keep one decoding context per socket and bound
+  both inbound and decompressed message sizes.
 
 ## Protocol references
 

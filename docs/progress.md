@@ -1,7 +1,7 @@
 # Progress ledger
 
-As of December 4, 2026, Talos is **80% complete** against the checklist
-below. 16 of 20 completion items are checked. Each item counts equally,
+As of December 4, 2026, Talos is **85% complete** against the checklist
+below. 17 of 20 completion items are checked. Each item counts equally,
 including live verification, platform checks, and release preparation.
 
 ## Completion checklist
@@ -21,13 +21,10 @@ Checked items have supporting implementation or verification evidence below.
 - [x] Bounded channel-message attachment uploads and attachment metadata
 - [x] Installation contexts, OAuth2 with PKCE, token refresh, and profile reads
 - [x] Gateway shard selection, Identify quotas, heartbeat, bounded Resume, proxy support, and zlib-stream compression
+- [x] Optional Gateway zstd-stream compression with bounded buffering and Rust 1.85 support
 - [x] Typed Gateway message creation and deletion, channel, guild member, and guild role dispatches
 - [x] Runnable test-guild example for signed delivery, a deferred slash reply, and a follow-up
 - [x] Linux tests, lint, release builds, rustdoc, and dependency checks
-
-### Remaining implementation
-
-- [ ] Add zstd-stream compression with a decoder that supports an open frame, Rust 1.85, and the dependency license policy
 
 ### Verification and release
 
@@ -293,7 +290,7 @@ Gateway discovery can opt into zlib-stream. Each socket has its own inflater,
 and the decoder assembles fragmented compressed packets with limits on both
 input and output. Uncompressed JSON remains the default. Tests cover a
 shared inflater, a flush marker split across packets, invalid streams, and
-the decompressed size limit. zstd-stream remains open.
+the decompressed size limit.
 
 At the `28d430a` baseline plus these changes, `cargo test --all-features --locked`
 (52 tests) and all-feature Clippy with warnings denied passed on Rust 1.85 and
@@ -302,6 +299,21 @@ feature check, the all-feature release build, and rustdoc. Stable passed the
 locked dependency advisory, license, and source checks. In an isolated smoke
 test the actual connector decoded a live compressed Discord Gateway HELLO
 through Cloud's HTTP proxy without bot credentials.
+
+### Gateway zstd-stream transport
+
+The optional `gateway-zstd` feature enables `GatewayCompression::ZstdStream`.
+The decoder keeps one context per connection and delivers complete WebSocket
+messages while the Zstandard frame is still open. The history window and
+decompressed message size are both limited to 8 MiB. Tests cover a shared
+open frame, invalid input, oversized output, and oversized windows.
+The connector also decoded a live zstd-compressed Discord Gateway HELLO
+through the Cloud HTTP proxy without using a bot token.
+
+The optional reference decoder uses pinned `zstd-safe` 8.2.0 and
+`zstd-sys` 2.1.2 with the legacy decoder feature disabled. The dependency
+policy allows BSD-3-Clause for those versions only. Dependency advisory,
+license, and source checks passed with the optional feature enabled.
 
 ### Typed Gateway dispatches
 

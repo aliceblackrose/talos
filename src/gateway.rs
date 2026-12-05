@@ -122,6 +122,7 @@ pub enum GatewayError {
         status: u16,
     },
     InvalidPayload,
+    CompressionUnavailable,
     IdentityMismatch,
     Randomness,
     HeartbeatTimeout,
@@ -175,6 +176,9 @@ impl fmt::Display for GatewayError {
                 "Discord Gateway HTTP CONNECT proxy returned HTTP {status}"
             ),
             Self::InvalidPayload => f.write_str("invalid Discord Gateway payload"),
+            Self::CompressionUnavailable => {
+                f.write_str("could not initialize Discord Gateway decompression")
+            }
             Self::IdentityMismatch => {
                 f.write_str("Discord Gateway authenticated another application")
             }
@@ -423,7 +427,7 @@ impl<'a> Gateway<'a> {
         start: Value,
         handle: &mut impl FnMut(Dispatch) -> ControlFlow<()>,
     ) -> Result<(), GatewayError> {
-        let mut decoder = compression::Decoder::new(self.compression);
+        let mut decoder = compression::Decoder::new(self.compression)?;
         let hello = before(
             Instant::now() + HELLO_TIMEOUT,
             socket::receive(&mut connection.receiver, &mut decoder),

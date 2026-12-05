@@ -2,6 +2,9 @@ use flate2::{Decompress, FlushDecompress, Status};
 
 use super::{Frame, GatewayError, socket::MAX_MESSAGE_BYTES};
 
+#[cfg(feature = "gateway-zstd")]
+mod zstd;
+
 const FLUSH_SUFFIX: [u8; 4] = [0, 0, 255, 255];
 
 /// Transport compression for incoming Discord Gateway packets.
@@ -9,6 +12,8 @@ const FLUSH_SUFFIX: [u8; 4] = [0, 0, 255, 255];
 pub enum GatewayCompression {
     None,
     ZlibStream,
+    #[cfg(feature = "gateway-zstd")]
+    ZstdStream,
 }
 
 impl GatewayCompression {
@@ -16,24 +21,38 @@ impl GatewayCompression {
         match self {
             Self::None => "",
             Self::ZlibStream => "&compress=zlib-stream",
+            #[cfg(feature = "gateway-zstd")]
+            Self::ZstdStream => "&compress=zstd-stream",
         }
     }
 }
 
 pub(super) struct Decoder {
     packet: Vec<u8>,
-    compressed: Vec<u8>,
-    inflater: Option<Decompress>,
+    scratch: Vec<u8>,
+    codec: Codec,
+}
+
+enum Codec {
+    Plain,
+    Zlib(Decompress),
+    #[cfg(feature = "gateway-zstd")]
+    Zstd(zstd::Decoder),
 }
 
 impl Decoder {
-    pub(super) fn new(compression: GatewayCompression) -> Self {
-        Self {
+    pub(super) fn new(compression: GatewayCompression) -> Result<Self, GatewayError> {
+        let codec = match compression {
+            GatewayCompression::None => Codec::Plain,
+            GatewayCompression::ZlibStream => Codec::Zlib(Decompress::new(true)),
+            #[cfg(feature = "gateway-zstd")]
+            GatewayCompression::ZstdStream => Codec::Zstd(zstd::Decoder::new()?),
+        };
+        Ok(Self {
             packet: Vec::new(),
-            compressed: Vec::new(),
-            inflater: (compression == GatewayCompression::ZlibStream)
-                .then(|| Decompress::new(true)),
-        }
+            scratch: Vec::new(),
+            codec,
+        })
     }
 
     pub(super) fn buffer(&mut self) -> &mut Vec<u8> {
@@ -42,20 +61,26 @@ impl Decoder {
     }
 
     pub(super) fn frame(&mut self, text: bool) -> Result<Option<Frame>, GatewayError> {
-        match self.inflater.as_mut() {
-            None if text => parse(&self.packet).map(Some),
-            Some(inflater) if !text => {
-                if self.packet.len() + self.compressed.len() > MAX_MESSAGE_BYTES {
+        match (&mut self.codec, text) {
+            (Codec::Plain, true) => parse(&self.packet).map(Some),
+            (Codec::Zlib(inflater), false) => {
+                if self.packet.len() + self.scratch.len() > MAX_MESSAGE_BYTES {
                     return Err(GatewayError::InvalidPayload);
                 }
-                self.compressed.extend_from_slice(&self.packet);
-                if !self.compressed.ends_with(&FLUSH_SUFFIX) {
+                self.scratch.extend_from_slice(&self.packet);
+                if !self.scratch.ends_with(&FLUSH_SUFFIX) {
                     return Ok(None);
                 }
                 self.packet.clear();
-                inflate(inflater, &self.compressed, &mut self.packet)?;
-                self.compressed.clear();
+                inflate(inflater, &self.scratch, &mut self.packet)?;
+                self.scratch.clear();
                 parse(&self.packet).map(Some)
+            }
+            #[cfg(feature = "gateway-zstd")]
+            (Codec::Zstd(decoder), false) => {
+                self.scratch.clear();
+                decoder.decode(&self.packet, &mut self.scratch)?;
+                parse(&self.scratch).map(Some)
             }
             _ => Err(GatewayError::InvalidPayload),
         }
@@ -112,7 +137,7 @@ mod tests {
     #[test]
     fn reassembles_fragmented_packets_in_a_shared_zlib_context() {
         let mut compressor = Compress::new(Compression::default(), true);
-        let mut decoder = Decoder::new(GatewayCompression::ZlibStream);
+        let mut decoder = Decoder::new(GatewayCompression::ZlibStream).unwrap();
         let packet = compressed(
             &mut compressor,
             br#"{"op":10,"d":{"heartbeat_interval":45000}}"#,
@@ -129,7 +154,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_streams_and_excess_decompressed_output() {
-        let mut decoder = Decoder::new(GatewayCompression::ZlibStream);
+        let mut decoder = Decoder::new(GatewayCompression::ZlibStream).unwrap();
         decoder
             .buffer()
             .extend_from_slice(&[18, 47, 1, 0, 0, 255, 255]);
@@ -139,7 +164,7 @@ mod tests {
         ));
         let mut compressor = Compress::new(Compression::fast(), true);
         let packet = compressed(&mut compressor, &vec![b' '; MAX_MESSAGE_BYTES + 1]);
-        let mut decoder = Decoder::new(GatewayCompression::ZlibStream);
+        let mut decoder = Decoder::new(GatewayCompression::ZlibStream).unwrap();
         decoder.buffer().extend_from_slice(&packet);
         assert!(matches!(
             decoder.frame(false),

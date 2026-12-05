@@ -10,11 +10,11 @@ loaded credentials.
 | --- | --- |
 | Interactions | Signed slash and context-menu commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
-| Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream compression, and typed message, channel, member, and role events. |
-| Verification | 59 library tests and one HTTP adapter example test pass on Linux. The core suite also passed on Windows and macOS. The connector decoded a live compressed Gateway HELLO, and the crate passed local packaging verification. |
-| Remaining | zstd-stream compression and authenticated Discord and OAuth2 verification. |
+| Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream and optional zstd-stream compression, and typed message, channel, member, and role events. |
+| Verification | 61 library tests and one HTTP adapter example test pass on Linux. The core suite also passed on Windows and macOS. The connector decoded live Gateway HELLO messages with both compression modes, and the crate passed local packaging verification. |
+| Remaining | Authenticated Discord and OAuth2 verification. |
 
-The project is **80% complete** against the
+The project is **85% complete** against the
 [completion checklist](docs/progress.md#completion-checklist). See the
 [test-guild example](docs/discord-smoke.md) and
 [verification record](docs/progress.md#transport-verification).
@@ -28,6 +28,7 @@ The project is **80% complete** against the
 | `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
 | `gateway` | Sharded JSON WebSocket sessions with Identify coordination, dispatch, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, and zlib-stream compression. Enables `rest`. |
+| `gateway-zstd` | Adds `GatewayCompression::ZstdStream` to the Gateway connector. Enables `gateway`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
 
@@ -155,10 +156,12 @@ Discord's Identify quota and concurrency buckets. `run_with_resume` retries
 recoverable disconnects with bounded backoff. Rediscover the same shard when
 Discord requires a fresh Identify. Use `Gateway::discover_with_compression`
 with `GatewayCompression::ZlibStream` to opt into compressed inbound packets.
+With `gateway-zstd` enabled, you can select
+`GatewayCompression::ZstdStream` instead.
 The Gateway honors the environment's HTTP CONNECT proxy and `NO_PROXY`
 settings. TLS validates the Discord host whether the connection is direct or
-tunneled. Use `Dispatch::message_create` to decode message creation events
-into the same message type returned by REST.
+tunneled. Use `Dispatch::typed` for message, channel, member, and role events.
+All dispatches expose their raw JSON in `Dispatch::data`.
 
 ### Installation and OAuth2
 

@@ -2,17 +2,20 @@ use std::{
     future::Future,
     io,
     pin::{Pin, pin},
+    sync::Arc,
     task::{Context, Poll, ready},
     time::{Duration, Instant},
 };
 
 use async_io::Timer;
-use async_native_tls::TlsStream;
 use async_net::TcpStream;
+use futures_rustls::{TlsConnector, client::TlsStream};
 use futures_util::{
     future::{Either, select},
     io::{AsyncRead, AsyncWrite},
 };
+use rustls::{ClientConfig, pki_types::ServerName};
+use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::Value;
 use soketto::{
     Incoming,
@@ -77,33 +80,69 @@ impl Connection<UpgradeIo<TlsStream<TcpStream>>> {
         host: &GatewayHost,
         compression: GatewayCompression,
     ) -> Result<Self, GatewayError> {
+        let resource = resource(compression);
+        Self::connect_endpoint(&host.0, 443, &resource, MAX_MESSAGE_BYTES).await
+    }
+
+    pub(super) async fn connect_endpoint(
+        host: &str,
+        port: u16,
+        resource: &str,
+        max_message: usize,
+    ) -> Result<Self, GatewayError> {
         before(Instant::now() + CONNECT_TIMEOUT, async {
-            let stream = match proxy::from_environment(host)? {
-                Some(proxy) => proxy::connect(host, &proxy).await?,
-                None => TcpStream::connect((host.0.as_str(), 443))
+            let stream = match proxy::from_environment(host, port)? {
+                Some(proxy) => proxy::connect(host, port, &proxy).await?,
+                None => TcpStream::connect((host, port))
                     .await
                     .map_err(|_| GatewayError::Transport)?,
             };
-            let tls = async_native_tls::connect(host.0.as_str(), stream)
+            let config = ClientConfig::builder_with_provider(crate::tls::provider())
+                .with_safe_default_protocol_versions()
+                .and_then(BuilderVerifierExt::with_platform_verifier)
+                .map_err(|_| GatewayError::Handshake)?
+                .with_no_client_auth();
+            let server_name =
+                ServerName::try_from(host.to_owned()).map_err(|_| GatewayError::InvalidUrl)?;
+            let tls = TlsConnector::from(Arc::new(config))
+                .connect(server_name, stream)
                 .await
                 .map_err(|_| GatewayError::Handshake)?;
-            upgrade(tls, &host.0, compression).await
+            let authority = if port == 443 {
+                host.to_owned()
+            } else {
+                format!("{host}:{port}")
+            };
+            upgrade_endpoint(tls, &authority, resource, max_message).await
         })
         .await?
     }
 }
 
+fn resource(compression: GatewayCompression) -> String {
+    format!("/?v={API_VERSION}&encoding=json{}", compression.query())
+}
+
+#[cfg(test)]
 pub(super) async fn upgrade<T: AsyncRead + AsyncWrite + Unpin>(
     stream: T,
     host: &str,
     compression: GatewayCompression,
 ) -> Result<Connection<UpgradeIo<T>>, GatewayError> {
+    upgrade_endpoint(stream, host, &resource(compression), MAX_MESSAGE_BYTES).await
+}
+
+pub(super) async fn upgrade_endpoint<T: AsyncRead + AsyncWrite + Unpin>(
+    stream: T,
+    authority: &str,
+    resource: &str,
+    max_message: usize,
+) -> Result<Connection<UpgradeIo<T>>, GatewayError> {
     let mut io = UpgradeIo {
         stream,
         remaining: Some(MAX_UPGRADE_BYTES),
     };
-    let resource = format!("/?v={API_VERSION}&encoding=json{}", compression.query());
-    let mut client = Client::new(&mut io, host, &resource);
+    let mut client = Client::new(&mut io, authority, resource);
     match client.handshake().await {
         Ok(ServerResponse::Accepted { protocol: None }) => {}
         _ => return Err(GatewayError::Handshake),
@@ -113,8 +152,8 @@ pub(super) async fn upgrade<T: AsyncRead + AsyncWrite + Unpin>(
     io.remaining = None;
     let mut builder = connection::Builder::new(io, connection::Mode::Client);
     builder.set_buffer(buffered);
-    builder.set_max_message_size(MAX_MESSAGE_BYTES);
-    builder.set_max_frame_size(MAX_MESSAGE_BYTES);
+    builder.set_max_message_size(max_message);
+    builder.set_max_frame_size(max_message);
     let (sender, receiver) = builder.finish();
     Ok(Connection { sender, receiver })
 }

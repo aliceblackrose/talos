@@ -301,7 +301,8 @@ pub(crate) fn discord_agent() -> Agent {
         ))
         .tls_config(
             TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
+                .provider(TlsProvider::Rustls)
+                .unversioned_rustls_crypto_provider(crate::tls::provider())
                 .root_certs(RootCerts::PlatformVerifier)
                 .build(),
         )

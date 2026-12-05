@@ -93,7 +93,7 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
                         assert_eq!(event.sequence, 1);
                         assert!(event.data.get("session_id").is_none());
                         ControlFlow::Continue(())
-                    }).await;
+                    }, #[cfg(feature = "voice")] None).await;
                     assert_eq!(gateway.finish(result), Err(GatewayError::Reconnect { recovery: Recovery::Resume }));
                     assert!(gateway.can_resume());
 
@@ -105,7 +105,7 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
                         let stop = event.name == "RESUMED";
                         dispatches.push((event.name, event.sequence));
                         if stop { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
-                    }).await;
+                    }, #[cfg(feature = "voice")] None).await;
                     assert_eq!(gateway.finish(result), Ok(()));
                     assert_eq!(dispatches, [("MESSAGE_CREATE".to_owned(), 2), ("RESUMED".to_owned(), 3)]);
                     assert!(!gateway.can_resume());
@@ -440,4 +440,107 @@ fn message_dispatches_decode_into_the_rest_message_model() {
     assert_eq!(event.message_create(), Err(GatewayError::InvalidPayload));
     event.name = "RESUMED".into();
     assert_eq!(event.message_create(), Ok(None));
+}
+
+#[cfg(feature = "voice")]
+#[test]
+fn voice_state_changes_use_gateway_opcode_four_after_ready() {
+    let rest = rest();
+    let mut gateway = gateway(&rest);
+    gateway.intents = Intents::GUILDS.union(Intents::GUILD_VOICE_STATES);
+    let guild = GuildId::new(5).unwrap();
+    let channel = crate::ChannelId::new(42).unwrap();
+    let (voice, commands) = gateway.voice_control();
+    voice.join(guild, channel, true, false).unwrap();
+    async_io::block_on(async {
+        before(Instant::now() + Duration::from_secs(5), async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let address = listener.local_addr().unwrap();
+            join(
+                async {
+                    let stream = TcpStream::connect(address).await.unwrap();
+                    let mut connection =
+                        socket::upgrade(stream, "localhost", GatewayCompression::None)
+                            .await
+                            .unwrap();
+                    let (_, identify) = gateway.start().unwrap();
+                    gateway
+                        .drive(
+                            &mut connection,
+                            identify,
+                            &mut |event| {
+                                if event.name == "READY" {
+                                    assert_eq!(
+                                        event.ready_user_id().unwrap(),
+                                        Some(crate::UserId::new(70).unwrap())
+                                    );
+                                    return ControlFlow::Continue(());
+                                }
+                                let state = event.voice_state().unwrap().unwrap();
+                                if state.channel_id.is_some() {
+                                    voice.leave(guild).unwrap();
+                                    ControlFlow::Continue(())
+                                } else {
+                                    ControlFlow::Break(())
+                                }
+                            },
+                            Some(&commands),
+                        )
+                        .await
+                        .unwrap();
+                },
+                async {
+                    let mut server = accept(&listener).await;
+                    send(
+                        &mut server,
+                        json!({"op":10,"d":{"heartbeat_interval":30_000}}),
+                    )
+                    .await;
+                    let identify = read(&mut server).await;
+                    assert_eq!(identify["d"]["intents"], 129);
+                    send(
+                        &mut server,
+                        json!({"op":0,"s":1,"t":"READY","d":{
+                            "user":{"id":"70"},"application":{"id":"42"},
+                            "resume_gateway_url":"wss://gateway.discord.gg","session_id":"test"
+                        }}),
+                    )
+                    .await;
+                    assert_eq!(
+                        read(&mut server).await,
+                        json!({"op":4,"d":{
+                            "guild_id":"5","channel_id":"42","self_mute":true,"self_deaf":false
+                        }})
+                    );
+                    send(
+                        &mut server,
+                        json!({"op":0,"s":2,"t":"VOICE_STATE_UPDATE","d":{
+                            "guild_id":"5","channel_id":"42","user_id":"70"
+                        }}),
+                    )
+                    .await;
+                    assert_eq!(
+                        read(&mut server).await,
+                        json!({"op":4,"d":{
+                            "guild_id":"5","channel_id":null,"self_mute":false,"self_deaf":false
+                        }})
+                    );
+                    send(
+                        &mut server,
+                        json!({"op":0,"s":3,"t":"VOICE_STATE_UPDATE","d":{
+                            "guild_id":"5","channel_id":null,"user_id":"70"
+                        }}),
+                    )
+                    .await;
+                    assert!(matches!(
+                        server.receiver.receive(&mut Vec::new()).await.unwrap(),
+                        soketto::Incoming::Closed(_)
+                    ));
+                },
+            )
+            .await;
+        })
+        .await
+        .unwrap();
+    });
 }

@@ -3,8 +3,8 @@
 ## Application core
 
 - Application identity is the root abstraction. HTTP interactions, REST and
-  Gateway are optional Cargo features in one Rust 2024 library with MSRV 1.85.
-  Only Serde is enabled by default.
+  Gateway are optional Cargo features in one Rust 2024 library. The core
+  requires Rust 1.85. Only Serde is enabled by default.
 - Discord API v10 is the target. Identifiers are typed nonzero u64 resource
   IDs. JSON serialization emits decimal strings and deserialization accepts
   decimal strings or exact unsigned JSON integers. Zero pagination cursors are
@@ -26,7 +26,8 @@
   CI-only cargo-deny tool checks advisories, dependency licenses and sources.
   Talos is dual-licensed under MIT and Apache-2.0 and remains unpublished.
   The dependency license policy allows MIT, Apache-2.0 and Unicode-3.0, with
-  version-specific BSD-3-Clause exceptions for the optional Zstd decoder.
+  version-specific exceptions for the optional Zstd decoder and Rust
+  cryptography dependencies.
 
 ## Transport slices
 
@@ -76,7 +77,7 @@
   Pending state expires after ten minutes and belongs to the caller's
   server-side session. Callers serialize refreshes per grant and atomically
   store replacement tokens. Token and client-secret Debug output omits secrets.
-- Gateway uses the existing REST identity and session discovery, native TLS,
+- Gateway uses the existing REST identity and session discovery, Rustls,
   and Soketto WebSocket framing. It connects directly or over a configured
   HTTP CONNECT proxy, then validates the Discord host over TLS. Proxy bypass
   follows `NO_PROXY`. The caller drives the future on its executor. The session
@@ -92,6 +93,17 @@
   message, channel, member, and role data. Optional zlib-stream and
   zstd-stream compression keep one decoding context per socket and bound
   both inbound and decompressed message sizes.
+- Voice uses the main Gateway to update guild voice state and correlate the
+  bot's state and server dispatches. A separate Voice Gateway v8 connection
+  validates the Discord media hostname and negotiates the UDP transport.
+  Ordered WebSocket messages drive heartbeat acknowledgements, buffered Resume,
+  and DAVE group transitions. OpenMLS with the Rind provider manages the group,
+  and Talos encrypts Opus frames with keys derived from the OpenMLS exporter.
+  UDP packets also use Discord's negotiated transport cipher.
+  The voice future applies bounded backoff and preserves media state across
+  recoverable WebSocket disconnects. Callers own audio encoding, decoding, and
+  buffering. The optional voice feature builds with Rust 1.91 and Cargo.
+  See the [voice guide](voice.md).
 
 ## Protocol references
 
@@ -102,6 +114,7 @@
 - [Discord OAuth2](https://docs.discord.com/developers/topics/oauth2)
 - [Discord rate limits](https://docs.discord.com/developers/topics/rate-limits)
 - [Discord Gateway](https://docs.discord.com/developers/events/gateway)
+- [Discord Voice Connections](https://docs.discord.com/developers/topics/voice-connections)
 - [Serde custom serialization](https://serde.rs/custom-serialization.html)
 
 ## Roadmap

@@ -4,6 +4,8 @@ mod admission;
 mod compression;
 mod events;
 mod socket;
+#[cfg(feature = "voice")]
+pub mod voice;
 pub(crate) use admission::IdentifyAdmission;
 pub use admission::Shard;
 pub use compression::GatewayCompression;
@@ -49,6 +51,7 @@ impl Intents {
     pub const NONE: Self = Self(0);
     pub const GUILDS: Self = Self(1 << 0);
     pub const GUILD_MEMBERS: Self = Self(1 << 1);
+    pub const GUILD_VOICE_STATES: Self = Self(1 << 7);
     pub const GUILD_PRESENCES: Self = Self(1 << 8);
     pub const GUILD_MESSAGES: Self = Self(1 << 9);
     pub const DIRECT_MESSAGES: Self = Self(1 << 12);
@@ -95,6 +98,8 @@ pub enum Recovery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum GatewayError {
+    #[cfg(feature = "voice")]
+    VoiceIntentRequired,
     Rest(RestError),
     InvalidUrl,
     InvalidDiscovery,
@@ -138,6 +143,10 @@ pub enum GatewayError {
 impl fmt::Display for GatewayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "voice")]
+            Self::VoiceIntentRequired => {
+                f.write_str("voice control requires the guild voice states intent")
+            }
             Self::Rest(error) => write!(f, "Gateway discovery failed: {error}"),
             Self::InvalidUrl => f.write_str("unexpected Discord Gateway URL"),
             Self::InvalidDiscovery => f.write_str("invalid Discord Gateway discovery response"),
@@ -342,10 +351,53 @@ impl<'a> Gateway<'a> {
         &mut self,
         mut handle: impl FnMut(Dispatch) -> ControlFlow<()>,
     ) -> Result<(), GatewayError> {
+        self.run_inner(
+            &mut handle,
+            #[cfg(feature = "voice")]
+            None,
+        )
+        .await
+    }
+
+    /// Creates a bounded channel for voice state changes on this Gateway shard.
+    #[cfg(feature = "voice")]
+    pub fn voice_control(&self) -> (voice::VoiceControl, voice::VoiceCommands) {
+        voice::commands(self.shard)
+    }
+
+    /// Runs the main Gateway with a voice command receiver. A reconnect needs
+    /// a new receiver, so queued voice state changes cannot cross sessions.
+    #[cfg(feature = "voice")]
+    pub async fn run_with_voice(
+        &mut self,
+        commands: voice::VoiceCommands,
+        mut handle: impl FnMut(Dispatch) -> ControlFlow<()>,
+    ) -> Result<(), GatewayError> {
+        if self.intents.0 & Intents::GUILD_VOICE_STATES.0 == 0 {
+            return Err(GatewayError::VoiceIntentRequired);
+        }
+        if commands.shard != self.shard {
+            return Err(GatewayError::ShardMismatch);
+        }
+        self.run_inner(&mut handle, Some(&commands)).await
+    }
+
+    async fn run_inner(
+        &mut self,
+        handle: &mut impl FnMut(Dispatch) -> ControlFlow<()>,
+        #[cfg(feature = "voice")] commands: Option<&voice::VoiceCommands>,
+    ) -> Result<(), GatewayError> {
         let (host, start) = self.start()?;
         let result = async {
             let mut connection = Connection::connect(&host, self.compression).await?;
-            self.drive(&mut connection, start, &mut handle).await
+            self.drive(
+                &mut connection,
+                start,
+                handle,
+                #[cfg(feature = "voice")]
+                commands,
+            )
+            .await
         }
         .await;
         self.finish(result)
@@ -427,6 +479,7 @@ impl<'a> Gateway<'a> {
         connection: &mut Connection<T>,
         start: Value,
         handle: &mut impl FnMut(Dispatch) -> ControlFlow<()>,
+        #[cfg(feature = "voice")] mut commands: Option<&voice::VoiceCommands>,
     ) -> Result<(), GatewayError> {
         let mut decoder = compression::Decoder::new(self.compression)?;
         let hello = before(
@@ -469,9 +522,37 @@ impl<'a> Gateway<'a> {
                         deadline.min(heartbeat_deadline)
                     });
                     let timer = Timer::at(wake);
+                    #[cfg(feature = "voice")]
+                    let timer = pin!(async move {
+                        if let Some(commands) = commands.filter(|_| session_deadline.is_none()) {
+                            match select(timer, pin!(commands.receiver.recv())).await {
+                                Either::Left((now, _)) => Ok(now),
+                                Either::Right((request, _)) => Err(request),
+                            }
+                        } else {
+                            Ok(timer.await)
+                        }
+                    });
                     match select(timer, receive.as_mut()).await {
                         Either::Right((frame, _)) => break frame?,
                         Either::Left((now, _)) => {
+                            #[cfg(feature = "voice")]
+                            let now = match now {
+                                Ok(now) => now,
+                                Err(Ok(request)) => {
+                                    socket::send(
+                                        &mut connection.sender,
+                                        request.payload(),
+                                        Instant::now() + WRITE_TIMEOUT,
+                                    )
+                                    .await?;
+                                    continue;
+                                }
+                                Err(Err(_)) => {
+                                    commands = None;
+                                    continue;
+                                }
+                            };
                             if session_deadline.is_some_and(|deadline| deadline <= now) {
                                 return Err(GatewayError::TimedOut);
                             }

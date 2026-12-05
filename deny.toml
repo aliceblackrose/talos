@@ -5,6 +5,13 @@ allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
 exceptions = [
     { crate = "zstd-safe@8.2.0", allow = ["BSD-3-Clause"] },
     { crate = "zstd-sys@2.1.2", allow = ["BSD-3-Clause"] },
+    # Permissive licenses in the Rust TLS and MLS providers and their trust data.
+    { crate = "rind@0.5.0", allow = ["BSD-3-Clause", "ISC"] },
+    { crate = "curve25519-dalek@5.1.0", allow = ["BSD-3-Clause"] },
+    { crate = "rustls-webpki@0.103.17", allow = ["ISC"] },
+    { crate = "subtle@2.6.1", allow = ["BSD-3-Clause"] },
+    { crate = "untrusted@0.9.0", allow = ["ISC"] },
+    { crate = "webpki-root-certs@1.0.12", allow = ["CDLA-Permissive-2.0"] },
 ]
 private = { ignore = true }
 

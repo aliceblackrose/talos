@@ -7,6 +7,8 @@ mod benchmarks;
 mod credentials;
 mod error;
 mod id;
+#[cfg(feature = "rest")]
+mod tls;
 
 #[cfg(any(feature = "rest", feature = "interactions"))]
 pub mod commands;

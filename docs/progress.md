@@ -85,3 +85,31 @@ candidate revision before using it as release evidence.
   an authorized test account, and a registered loopback redirect are required.
   Cloud had no injected client secret for confidential mode. Public-client
   mode also requires compatible Discord application settings.
+
+## Guild voice · December 5, 2026
+
+The optional `voice` feature implements guild voice state control, Voice
+Gateway v8, UDP discovery, and sending and receiving DAVE-encrypted Opus.
+Loopback tests cover main Gateway join and leave, Voice Gateway sequence
+acknowledgements and Resume, and preserved RTP state. Independent OpenMLS
+members exercise Commit, Welcome, and bidirectional encrypted Opus. The
+tests also cover both transport ciphers, RTP extensions, packet tampering,
+replay rejection, counter wrap, and repeated DAVE transitions.
+
+The voice feature builds with Rust 1.91 and Cargo. On Linux the voice smoke
+example linked as a static PIE for `x86_64-unknown-linux-musl` with `rust-lld`
+and the C and C++ compiler paths disabled. The isolated voice dependency
+graphs for Linux, Windows, and macOS contain no native build dependencies.
+The shared Rustls TLS transport requires Rust 1.90 for the REST and main
+Gateway features. The core and signed interactions still pass on Rust 1.85
+with `cargo test --features interactions --locked`.
+
+The Rust 1.91 musl test run passed 55 tests using the bundled Rust linker.
+Discord's public Gateway discovery endpoint returned HTTP 200 over the Rustls
+transport. On stable Rust 1.100.1, the 77 all-feature tests, optimized build,
+Clippy, rustdoc, and cargo-deny advisories, licenses, and sources passed.
+
+- [ ] Verify against an authenticated Discord voice channel. The environment's
+  bot token failed the earlier authenticated Discord requests and no test
+  voice channel was configured. See the [voice smoke guide](voice.md).
+- [ ] Run the voice tests on Windows and macOS.

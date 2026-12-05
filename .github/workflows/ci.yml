@@ -13,19 +13,26 @@ permissions:
 jobs:
   core:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             toolchain: '1.85.0'
+            feature_args: '--features interactions'
+          - os: ubuntu-latest
+            toolchain: '1.91.0'
+            feature_args: '--features voice'
           - os: ubuntu-latest
             toolchain: stable
+            feature_args: '--all-features'
           - os: windows-latest
             toolchain: stable
+            feature_args: '--all-features'
           - os: macos-latest
             toolchain: stable
+            feature_args: '--all-features'
     env:
       CARGO_TERM_COLOR: always
       RUSTDOCFLAGS: '-D warnings'
@@ -42,24 +49,41 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Lint
-        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+        run: cargo clippy --all-targets ${{ matrix.feature_args }} --locked -- -D warnings
       - name: Tests
-        run: cargo test --all-features --locked
+        run: cargo test ${{ matrix.feature_args }} --locked
       - name: Smoke examples
-        run: cargo test --examples --all-features --locked
+        run: cargo test --examples ${{ matrix.feature_args }} --locked
       - name: Default feature tests
         run: cargo test --no-default-features --locked
       - name: Isolated feature configurations
+        if: matrix.toolchain == 'stable'
         shell: bash
         run: |
           cargo check --no-default-features --locked
           for feature in interactions interaction-webhooks rest oauth2 gateway gateway-zstd; do
             cargo check --no-default-features --features "$feature" --locked
           done
+      - name: Isolated voice feature
+        if: matrix.toolchain == 'stable'
+        run: cargo check --no-default-features --features voice --locked
+      - name: Voice build with the Rust linker
+        if: matrix.toolchain == '1.91.0'
+        env:
+          CC: /no-c-compiler
+          CXX: /no-cpp-compiler
+          AR: /no-native-archiver
+          CMAKE: /no-cmake
+          PKG_CONFIG: /no-pkg-config
+          RUSTFLAGS: '-C linker=rust-lld -C link-self-contained=yes'
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo test --target x86_64-unknown-linux-musl --locked --features voice
+          cargo build --target x86_64-unknown-linux-musl --locked --features voice --example voice_smoke
       - name: Release build
-        run: cargo build --release --all-features --locked
+        run: cargo build --release ${{ matrix.feature_args }} --locked
       - name: Documentation
-        run: cargo doc --no-deps --all-features --locked
+        run: cargo doc --no-deps ${{ matrix.feature_args }} --locked
       - name: Verify crate package
         if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
         run: cargo package --all-features --locked

@@ -3,7 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::io::{AsyncReadExt, AsyncWriteExt};
 use ureq::{Proxy, ProxyProtocol, http::Uri};
 
-use super::{GatewayError, GatewayHost};
+use super::GatewayError;
 
 const MAX_RESPONSE_HEADER: usize = 8 * 1024;
 const PROXY_VARIABLES: [&str; 6] = [
@@ -15,16 +15,17 @@ const PROXY_VARIABLES: [&str; 6] = [
     "http_proxy",
 ];
 
-pub(super) fn from_environment(host: &GatewayHost) -> Result<Option<Proxy>, GatewayError> {
+pub(super) fn from_environment(host: &str, port: u16) -> Result<Option<Proxy>, GatewayError> {
     let proxy = Proxy::try_from_env();
     let configured = PROXY_VARIABLES
         .iter()
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
-    select_proxy(host, proxy, configured)
+    select_proxy(host, port, proxy, configured)
 }
 
 fn select_proxy(
-    host: &GatewayHost,
+    host: &str,
+    port: u16,
     proxy: Option<Proxy>,
     configured: bool,
 ) -> Result<Option<Proxy>, GatewayError> {
@@ -35,7 +36,7 @@ fn select_proxy(
             Ok(None)
         };
     };
-    let target: Uri = format!("https://{}/", host.0)
+    let target: Uri = format!("https://{host}:{port}/")
         .parse()
         .map_err(|_| GatewayError::InvalidUrl)?;
     if proxy.is_no_proxy(&target) {
@@ -47,8 +48,12 @@ fn select_proxy(
     Ok(Some(proxy))
 }
 
-pub(super) async fn connect(host: &GatewayHost, proxy: &Proxy) -> Result<TcpStream, GatewayError> {
-    let request = connect_request(host, proxy)?;
+pub(super) async fn connect(
+    host: &str,
+    port: u16,
+    proxy: &Proxy,
+) -> Result<TcpStream, GatewayError> {
+    let request = connect_request(host, port, proxy)?;
     let address = proxy.host();
     let address = address
         .strip_prefix('[')
@@ -84,8 +89,8 @@ pub(super) async fn connect(host: &GatewayHost, proxy: &Proxy) -> Result<TcpStre
     Err(GatewayError::ProxyHandshake)
 }
 
-fn connect_request(host: &GatewayHost, proxy: &Proxy) -> Result<String, GatewayError> {
-    let authority = format!("{}:443", host.0);
+fn connect_request(host: &str, port: u16, proxy: &Proxy) -> Result<String, GatewayError> {
+    let authority = format!("{host}:{port}");
     let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
     if let Some(username) = proxy.username() {
         let password = proxy.password().unwrap_or_default();
@@ -128,27 +133,28 @@ mod tests {
     use super::*;
     use crate::gateway::socket::before;
 
-    fn host() -> GatewayHost {
-        GatewayHost::parse("wss://gateway.discord.gg").unwrap()
-    }
+    const HOST: &str = "gateway.discord.gg";
 
     #[test]
     fn proxy_precedence_honors_bypass_and_rejects_unsupported_or_invalid_settings() {
-        let host = host();
         let proxy = Proxy::builder(ProxyProtocol::Http)
             .host("proxy.example.invalid")
             .no_proxy("gateway.discord.gg")
             .build()
             .unwrap();
-        assert!(select_proxy(&host, Some(proxy), true).unwrap().is_none());
-        assert!(select_proxy(&host, None, false).unwrap().is_none());
+        assert!(
+            select_proxy(HOST, 443, Some(proxy), true)
+                .unwrap()
+                .is_none()
+        );
+        assert!(select_proxy(HOST, 443, None, false).unwrap().is_none());
         assert!(matches!(
-            select_proxy(&host, None, true),
+            select_proxy(HOST, 443, None, true),
             Err(GatewayError::ProxyConfiguration)
         ));
         let secure_proxy = Proxy::new("https://proxy.example.invalid").unwrap();
         assert!(matches!(
-            select_proxy(&host, Some(secure_proxy), true),
+            select_proxy(HOST, 443, Some(secure_proxy), true),
             Err(GatewayError::ProxyConfiguration)
         ));
     }
@@ -161,17 +167,16 @@ mod tests {
                 let proxy = Proxy::new(&format!(
                     "http://fixture:secret@{}", listener.local_addr().unwrap(),
                 )).unwrap();
-                let host = host();
                 join(
                     async {
-                        let mut client = connect(&host, &proxy).await.unwrap();
+                        let mut client = connect(HOST, 2048, &proxy).await.unwrap();
                         let mut received = [0; 3];
                         client.read_exact(&mut received).await.unwrap();
                         assert_eq!(&received, b"abc");
                     },
                     async {
                         let (mut server, _) = listener.accept().await.unwrap();
-                        let expected = b"CONNECT gateway.discord.gg:443 HTTP/1.1\r\nHost: gateway.discord.gg:443\r\nProxy-Authorization: Basic Zml4dHVyZTpzZWNyZXQ=\r\n\r\n";
+                        let expected = b"CONNECT gateway.discord.gg:2048 HTTP/1.1\r\nHost: gateway.discord.gg:2048\r\nProxy-Authorization: Basic Zml4dHVyZTpzZWNyZXQ=\r\n\r\n";
                         let mut request = vec![0; expected.len()];
                         server.read_exact(&mut request).await.unwrap();
                         assert_eq!(&request, expected);

@@ -4,15 +4,16 @@ Talos is an application-first Discord API v10 library written in Rust. The
 default build provides application identity, typed Discord IDs and explicitly
 loaded credentials.
 
-## Progress stamp · December 4, 2026
+## Progress stamp · December 5, 2026
 
 | Area | Current status |
 | --- | --- |
 | Interactions | Signed slash and context-menu commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream and optional zstd-stream compression, and typed message, channel, member, and role events. |
-| Verification | 61 library tests and two example tests pass on Linux. The core suite also passed on Windows and macOS. The connector decoded live Gateway HELLO messages with both compression modes, and the crate passed local packaging verification. |
-| Remaining | Authenticated Discord and OAuth2 verification. |
+| Voice | Guild voice join, move, and leave, Voice Gateway v8 Resume, UDP discovery, and sending and receiving DAVE-encrypted Opus. |
+| Verification | Voice negotiation and encrypted media are covered by local fixtures. The existing core suite also passed on Windows and macOS, and the main Gateway connector decoded live HELLO messages with both compression modes. |
+| Remaining | Authenticated Discord voice, Gateway, interaction, and OAuth2 verification. |
 
 The project is **85% complete** against the
 [completion checklist](docs/progress.md#completion-checklist). See the
@@ -29,6 +30,7 @@ The project is **85% complete** against the
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
 | `gateway` | Sharded JSON WebSocket sessions with Identify coordination, dispatch, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, and zlib-stream compression. Enables `rest`. |
 | `gateway-zstd` | Adds `GatewayCompression::ZstdStream` to the Gateway connector. Enables `gateway`. |
+| `voice` | Guild voice state control, Voice Gateway v8, UDP transport, and bidirectional DAVE-encrypted Opus. Enables `gateway`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
 
@@ -165,6 +167,15 @@ settings. TLS validates the Discord host whether the connection is direct or
 tunneled. Use `Dispatch::typed` for message, channel, member, and role events.
 All dispatches expose their raw JSON in `Dispatch::data`.
 
+### Guild voice
+
+Enable `voice` and `Intents::GUILD_VOICE_STATES`. Use `Gateway::voice_control`
+to join a channel and `VoiceJoin` to collect the matching voice state and
+server dispatches. Run `VoiceSession` alongside the main Gateway to send and
+receive Opus and recover resumable Voice Gateway disconnects. The voice
+feature builds with Rust 1.91 or newer and Cargo. See the
+[voice guide and test-guild example](docs/voice.md).
+
 ### Installation and OAuth2
 
 `installation::Installation` builds Discord links for guild commands, guild
@@ -184,9 +195,11 @@ An `identify` grant can read the current account with `OAuthClient::current_user
 
 ## Development
 
-The minimum Rust version is 1.85 (edition 2024). Install Cargo, rustfmt and
-Clippy through the normal Rust toolchain. Linux builds with `rest` or
-`gateway` also need `pkg-config`, a C toolchain and OpenSSL development files.
+The core and signed interactions build with Rust 1.85. REST and the main
+Gateway require Rust 1.90. Voice and `--all-features` checks require Rust
+1.91 or newer. The independent `gateway-zstd` and `interaction-webhooks`
+features use native dependencies. Install Cargo, rustfmt, and Clippy through
+the normal Rust toolchain.
 
 ```sh
 cargo fetch --locked

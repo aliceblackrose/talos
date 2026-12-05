@@ -23,7 +23,7 @@ Checked items have supporting implementation or verification evidence below.
 - [x] Gateway shard selection, Identify quotas, heartbeat, bounded Resume, proxy support, and zlib-stream compression
 - [x] Optional Gateway zstd-stream compression with bounded buffering and Rust 1.85 support
 - [x] Typed Gateway message creation and deletion, channel, guild member, and guild role dispatches
-- [x] Runnable test-guild example for signed delivery, a deferred slash reply, and a follow-up
+- [x] Runnable examples for signed delivery and follow-ups, Gateway Identify and Resume, and OAuth2 refresh
 - [x] Linux tests, lint, release builds, rustdoc, and dependency checks
 
 ### Verification and release

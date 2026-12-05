@@ -49,3 +49,7 @@ required-features = ["interaction-webhooks"]
 [[example]]
 name = "gateway_smoke"
 required-features = ["gateway"]
+
+[[example]]
+name = "oauth_smoke"
+required-features = ["oauth2"]

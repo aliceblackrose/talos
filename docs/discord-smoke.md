@@ -53,8 +53,25 @@ Discord to confirm Resume over a second socket. It uses zlib-stream.
 cargo run --locked --features gateway --example gateway_smoke
 ```
 
-## Run the loopback test
+## Verify OAuth2 authorization and refresh
+
+Register `http://127.0.0.1:8788/callback` as an OAuth2 redirect URI for
+the test app. Load `DISCORD_APPLICATION_ID`. Set `DISCORD_CLIENT_SECRET`
+through the secret store for a confidential app. Discord supports a refresh
+without a client secret for apps configured as public clients.
 
 ```sh
-cargo test --locked --features interaction-webhooks --example discord_smoke
+cargo run --locked --features oauth2 --example oauth_smoke
+```
+
+Run this command in a private terminal and open its authorization URL in a
+browser on the same machine. Approve the `identify` grant with a test
+account. The example checks the signed-in profile before and after refresh
+and prints the verification result. Keep the authorization URL and
+credentials out of shared terminal logs.
+
+## Run the local example tests
+
+```sh
+cargo test --locked --all-features --examples
 ```

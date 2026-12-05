@@ -11,7 +11,7 @@ loaded credentials.
 | Interactions | Signed slash and context-menu commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream and optional zstd-stream compression, and typed message, channel, member, and role events. |
-| Verification | 61 library tests and one HTTP adapter example test pass on Linux. The core suite also passed on Windows and macOS. The connector decoded live Gateway HELLO messages with both compression modes, and the crate passed local packaging verification. |
+| Verification | 61 library tests and two example tests pass on Linux. The core suite also passed on Windows and macOS. The connector decoded live Gateway HELLO messages with both compression modes, and the crate passed local packaging verification. |
 | Remaining | Authenticated Discord and OAuth2 verification. |
 
 The project is **85% complete** against the

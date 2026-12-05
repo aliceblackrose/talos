@@ -10,19 +10,24 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::value::RawValue;
 
 use crate::{
-    Application, ApplicationId, CommandId, GuildId, InteractionId, MessageId, UserId,
-    commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_name},
+    Application, ApplicationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, Snowflake,
+    UserId,
+    commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_context_name, valid_name},
     credentials::decode_hex,
 };
 
 mod components;
 mod dispatch;
+mod lifecycle;
 pub use components::{
     ActionRow, Button, ButtonStyle, ComponentAction, ComponentInteraction, CustomId,
     EntitySelectKind, InteractionContext, Modal, ModalField, ModalSubmission, SelectMenu,
     SelectOption, SubmittedText, TextInputStyle,
 };
 pub use dispatch::CommandDispatcher;
+pub use lifecycle::DeferredVisibility;
+#[cfg(feature = "interaction-webhooks")]
+pub use lifecycle::{InteractionToken, VerifiedInteraction};
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +52,7 @@ pub enum InteractionError {
     HandlerNotFound,
     DuplicateHandler,
     InvalidComponent,
+    ExpiredToken,
 }
 
 impl InteractionError {
@@ -54,7 +60,10 @@ impl InteractionError {
     pub const fn http_status(self) -> u16 {
         match self {
             Self::BodyTooLarge => 413,
-            Self::InvalidSignature | Self::ExpiredSignature | Self::ApplicationMismatch => 401,
+            Self::InvalidSignature
+            | Self::ExpiredSignature
+            | Self::ApplicationMismatch
+            | Self::ExpiredToken => 401,
             Self::InvalidPayload | Self::UnsupportedInteraction | Self::HandlerNotFound => 400,
             Self::MissingKey
             | Self::InvalidKey
@@ -84,18 +93,20 @@ impl fmt::Display for InteractionError {
             Self::HandlerNotFound => "no handler is registered for the interaction",
             Self::DuplicateHandler => "a handler is already registered for the interaction",
             Self::InvalidComponent => "invalid Discord component or modal definition",
+            Self::ExpiredToken => "Discord interaction token expired",
         })
     }
 }
 
 impl std::error::Error for InteractionError {}
 
-/// A verified inbound interaction. Command tokens are excluded from this API.
+/// Inbound interaction data. Verified delivery credentials are held separately.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Interaction {
     Ping,
     Command(ApplicationCommand),
+    ContextMenu(ContextMenuInteraction),
     Autocomplete(Autocomplete),
     Component(ComponentInteraction),
     ModalSubmit(ModalSubmission),
@@ -107,6 +118,26 @@ pub struct ApplicationCommand {
     pub command_id: CommandId,
     pub name: String,
     pub options: Vec<CommandOption>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ContextTarget {
+    User(UserId),
+    Message {
+        channel_id: ChannelId,
+        message_id: MessageId,
+    },
+}
+
+/// A signed invocation targeting a user or a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ContextMenuInteraction {
+    pub context: InteractionContext,
+    pub command_id: CommandId,
+    pub name: String,
+    pub target: ContextTarget,
 }
 
 /// One command option with its Discord-defined type and JSON value.
@@ -160,6 +191,36 @@ impl InteractionVerifier {
         self.verify_at(signature, timestamp, body, SystemTime::now())
     }
 
+    /// Verifies the request and extracts its expiring interaction credential.
+    ///
+    /// PING and autocomplete deliveries cannot use interaction webhooks.
+    #[cfg(feature = "interaction-webhooks")]
+    pub fn verify_with_token(
+        &self,
+        signature: &str,
+        timestamp: &str,
+        body: &[u8],
+    ) -> Result<VerifiedInteraction, InteractionError> {
+        self.verify_with_token_at(signature, timestamp, body, SystemTime::now())
+    }
+
+    #[cfg(feature = "interaction-webhooks")]
+    fn verify_with_token_at(
+        &self,
+        signature: &str,
+        timestamp: &str,
+        body: &[u8],
+        now: SystemTime,
+    ) -> Result<VerifiedInteraction, InteractionError> {
+        let (payload, signed_time) = self.authenticate(signature, timestamp, body, now)?;
+        let interaction = payload.interaction()?;
+        let token = match interaction {
+            Interaction::Ping | Interaction::Autocomplete(_) => None,
+            _ => Some(InteractionToken::from_delivery(&payload, signed_time, now)?),
+        };
+        Ok(VerifiedInteraction { interaction, token })
+    }
+
     fn verify_at(
         &self,
         signature: &str,
@@ -167,6 +228,17 @@ impl InteractionVerifier {
         body: &[u8],
         now: SystemTime,
     ) -> Result<Interaction, InteractionError> {
+        let (payload, _) = self.authenticate(signature, timestamp, body, now)?;
+        payload.interaction()
+    }
+
+    fn authenticate<'a>(
+        &self,
+        signature: &str,
+        timestamp: &str,
+        body: &'a [u8],
+        now: SystemTime,
+    ) -> Result<(WireInteraction<'a>, Duration), InteractionError> {
         if body.len() > MAX_BODY_BYTES {
             return Err(InteractionError::BodyTooLarge);
         }
@@ -183,7 +255,8 @@ impl InteractionVerifier {
         let now = now
             .duration_since(UNIX_EPOCH)
             .map_err(|_| InteractionError::InvalidClock)?;
-        if now.abs_diff(Duration::from_secs(unix_seconds)) > SIGNATURE_WINDOW {
+        let signed_time = Duration::from_secs(unix_seconds);
+        if now.abs_diff(signed_time) > SIGNATURE_WINDOW {
             return Err(InteractionError::ExpiredSignature);
         }
 
@@ -202,14 +275,22 @@ impl InteractionVerifier {
         if payload.application_id != self.application_id {
             return Err(InteractionError::ApplicationMismatch);
         }
-        match payload.kind {
+        Ok((payload, signed_time))
+    }
+}
+
+impl WireInteraction<'_> {
+    fn interaction(&self) -> Result<Interaction, InteractionError> {
+        match self.kind {
             1 => Ok(Interaction::Ping),
             2 | 4 => {
-                let interaction_id = payload.id.ok_or(InteractionError::InvalidPayload)?;
-                let command: WireCommand = serde_json::from_str(
-                    payload.data.ok_or(InteractionError::InvalidPayload)?.get(),
-                )
-                .map_err(|_| InteractionError::InvalidPayload)?;
+                let interaction_id = self.id.ok_or(InteractionError::InvalidPayload)?;
+                let command: WireCommand =
+                    serde_json::from_str(self.data.ok_or(InteractionError::InvalidPayload)?.get())
+                        .map_err(|_| InteractionError::InvalidPayload)?;
+                if self.kind == 2 && matches!(command.kind, 2 | 3) {
+                    return self.context_menu(command).map(Interaction::ContextMenu);
+                }
                 if command.kind != 1 {
                     return Err(InteractionError::UnsupportedInteraction);
                 }
@@ -222,15 +303,15 @@ impl InteractionVerifier {
                     name: command.name,
                     options: command.options,
                 };
-                if payload.kind == 4 {
+                if self.kind == 4 {
                     return Autocomplete::new(command).map(Interaction::Autocomplete);
                 }
                 Ok(Interaction::Command(command))
             }
             3 | 5 => {
-                let data = payload.data.ok_or(InteractionError::InvalidPayload)?.get();
-                let context = payload.context()?;
-                if payload.kind == 3 {
+                let data = self.data.ok_or(InteractionError::InvalidPayload)?.get();
+                let context = self.context()?;
+                if self.kind == 3 {
                     ComponentInteraction::from_payload(context, data).map(Interaction::Component)
                 } else {
                     ModalSubmission::from_payload(context, data).map(Interaction::ModalSubmit)
@@ -238,6 +319,39 @@ impl InteractionVerifier {
             }
             _ => Err(InteractionError::UnsupportedInteraction),
         }
+    }
+
+    fn context_menu(
+        &self,
+        command: WireCommand,
+    ) -> Result<ContextMenuInteraction, InteractionError> {
+        if !valid_context_name(&command.name) || !command.options.is_empty() {
+            return Err(InteractionError::InvalidPayload);
+        }
+        let id = command.target_id.ok_or(InteractionError::InvalidPayload)?;
+        let target = if command.kind == 2 {
+            ContextTarget::User(
+                UserId::new(id.get()).map_err(|_| InteractionError::InvalidPayload)?,
+            )
+        } else {
+            let channel = self.channel.as_ref().map(|channel| channel.id);
+            if matches!((channel, self.channel_id), (Some(left), Some(right)) if left != right) {
+                return Err(InteractionError::InvalidPayload);
+            }
+            ContextTarget::Message {
+                channel_id: channel
+                    .or(self.channel_id)
+                    .ok_or(InteractionError::InvalidPayload)?,
+                message_id: MessageId::new(id.get())
+                    .map_err(|_| InteractionError::InvalidPayload)?,
+            }
+        };
+        Ok(ContextMenuInteraction {
+            context: self.context()?,
+            command_id: command.id,
+            name: command.name,
+            target,
+        })
     }
 }
 
@@ -248,11 +362,16 @@ struct WireInteraction<'a> {
     application_id: ApplicationId,
     id: Option<InteractionId>,
     guild_id: Option<GuildId>,
+    channel_id: Option<ChannelId>,
+    channel: Option<WireChannel>,
     user: Option<WireUser>,
     member: Option<WireMember>,
     message: Option<WireMessage>,
     #[serde(borrow)]
     data: Option<&'a RawValue>,
+    #[cfg(feature = "interaction-webhooks")]
+    #[serde(borrow)]
+    token: Option<&'a RawValue>,
 }
 
 impl WireInteraction<'_> {
@@ -291,11 +410,17 @@ struct WireMessage {
 }
 
 #[derive(Deserialize)]
+struct WireChannel {
+    id: ChannelId,
+}
+
+#[derive(Deserialize)]
 struct WireCommand {
     id: CommandId,
     name: String,
     #[serde(rename = "type")]
     kind: u8,
+    target_id: Option<Snowflake>,
     #[serde(default)]
     options: Vec<CommandOption>,
 }
@@ -450,6 +575,15 @@ fn validate_content(content: &str) -> Result<(), InteractionError> {
 pub enum CommandResponse {
     Message(CommandMessage),
     Modal(Modal),
+    Deferred(DeferredVisibility),
+}
+
+/// Replies valid for a modal submission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ModalResponse {
+    Message(CommandMessage),
+    Deferred(DeferredVisibility),
 }
 
 /// Replies valid for a button or select interaction.
@@ -459,6 +593,8 @@ pub enum ComponentResponse {
     Message(CommandMessage),
     UpdateMessage(MessageUpdate),
     Modal(Modal),
+    Deferred(DeferredVisibility),
+    DeferredUpdate,
 }
 
 impl From<CommandResponse> for InteractionResponse {
@@ -466,6 +602,16 @@ impl From<CommandResponse> for InteractionResponse {
         match response {
             CommandResponse::Message(message) => Self::Message(message),
             CommandResponse::Modal(modal) => Self::Modal(modal),
+            CommandResponse::Deferred(visibility) => Self::Deferred(visibility),
+        }
+    }
+}
+
+impl From<ModalResponse> for InteractionResponse {
+    fn from(response: ModalResponse) -> Self {
+        match response {
+            ModalResponse::Message(message) => Self::Message(message),
+            ModalResponse::Deferred(visibility) => Self::Deferred(visibility),
         }
     }
 }
@@ -476,6 +622,8 @@ impl From<ComponentResponse> for InteractionResponse {
             ComponentResponse::Message(message) => Self::Message(message),
             ComponentResponse::UpdateMessage(message) => Self::UpdateMessage(message),
             ComponentResponse::Modal(modal) => Self::Modal(modal),
+            ComponentResponse::Deferred(visibility) => Self::Deferred(visibility),
+            ComponentResponse::DeferredUpdate => Self::DeferredUpdate,
         }
     }
 }
@@ -489,47 +637,32 @@ pub enum InteractionResponse {
     Autocomplete(AutocompleteChoices),
     UpdateMessage(MessageUpdate),
     Modal(Modal),
+    Deferred(DeferredVisibility),
+    DeferredUpdate,
 }
 
 impl Serialize for InteractionResponse {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Message<'a> {
-            #[serde(skip_serializing_if = "Option::is_none")]
-            content: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            flags: Option<u8>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            components: Option<&'a [ActionRow]>,
-            allowed_mentions: AllowedMentions,
-        }
-
-        #[derive(Serialize)]
-        struct AllowedMentions {
-            parse: [(); 0],
-        }
-
         #[derive(Serialize)]
         struct Suggestions<'a> {
             choices: &'a [CommandChoice],
         }
 
         match self {
-            Self::Pong => {
+            Self::Pong | Self::Deferred(DeferredVisibility::Public) | Self::DeferredUpdate => {
+                let kind = match self {
+                    Self::Pong => 1,
+                    Self::DeferredUpdate => 6,
+                    _ => 5,
+                };
                 let mut response = serializer.serialize_struct("InteractionResponse", 1)?;
-                response.serialize_field("type", &1)?;
+                response.serialize_field("type", &kind)?;
                 response.end()
             }
-            Self::Message(message) => serialize_callback(
-                serializer,
-                4,
-                &Message {
-                    content: Some(&message.content),
-                    flags: Some(if message.ephemeral { 1 << 6 } else { 0 }),
-                    components: (!message.components.is_empty()).then_some(&message.components),
-                    allowed_mentions: AllowedMentions { parse: [] },
-                },
-            ),
+            Self::Deferred(DeferredVisibility::Ephemeral) => {
+                serialize_callback(serializer, 5, &serde_json::json!({"flags": 64}))
+            }
+            Self::Message(message) => serialize_callback(serializer, 4, message),
             Self::Autocomplete(choices) => serialize_callback(
                 serializer,
                 8,
@@ -537,18 +670,49 @@ impl Serialize for InteractionResponse {
                     choices: &choices.0,
                 },
             ),
-            Self::UpdateMessage(message) => serialize_callback(
-                serializer,
-                7,
-                &Message {
-                    content: message.content.as_deref(),
-                    flags: None,
-                    components: message.components.as_deref(),
-                    allowed_mentions: AllowedMentions { parse: [] },
-                },
-            ),
+            Self::UpdateMessage(message) => serialize_callback(serializer, 7, message),
             Self::Modal(modal) => serialize_callback(serializer, 9, modal),
         }
+    }
+}
+
+#[derive(Serialize)]
+struct MessageData<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flags: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    components: Option<&'a [ActionRow]>,
+    allowed_mentions: AllowedMentions,
+}
+
+#[derive(Serialize)]
+struct AllowedMentions {
+    parse: [(); 0],
+}
+
+impl Serialize for CommandMessage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        MessageData {
+            content: Some(&self.content),
+            flags: Some(if self.ephemeral { 64 } else { 0 }),
+            components: (!self.components.is_empty()).then_some(&self.components),
+            allowed_mentions: AllowedMentions { parse: [] },
+        }
+        .serialize(serializer)
+    }
+}
+
+impl Serialize for MessageUpdate {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        MessageData {
+            content: self.content.as_deref(),
+            flags: None,
+            components: self.components.as_deref(),
+            allowed_mentions: AllowedMentions { parse: [] },
+        }
+        .serialize(serializer)
     }
 }
 

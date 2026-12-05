@@ -4,18 +4,20 @@ use crate::{Application, CommandId, commands::CommandChoice};
 
 use super::{
     ApplicationCommand, Autocomplete, CommandMessage, CommandResponse, ComponentInteraction,
-    ComponentResponse, CustomId, Interaction, InteractionError, InteractionResponse,
-    InteractionVerifier, ModalSubmission,
+    ComponentResponse, ContextMenuInteraction, CustomId, Interaction, InteractionError,
+    InteractionResponse, InteractionVerifier, ModalResponse, ModalSubmission,
 };
 
 type CommandHandler =
     Box<dyn Fn(&ApplicationCommand) -> Result<CommandResponse, InteractionError> + Send + Sync>;
+type ContextHandler =
+    Box<dyn Fn(&ContextMenuInteraction) -> Result<CommandResponse, InteractionError> + Send + Sync>;
 type AutocompleteHandler =
     Box<dyn Fn(&Autocomplete) -> Result<Vec<CommandChoice>, InteractionError> + Send + Sync>;
 type ComponentHandler =
     Box<dyn Fn(&ComponentInteraction) -> Result<ComponentResponse, InteractionError> + Send + Sync>;
 type ModalHandler =
-    Box<dyn Fn(&ModalSubmission) -> Result<CommandMessage, InteractionError> + Send + Sync>;
+    Box<dyn Fn(&ModalSubmission) -> Result<ModalResponse, InteractionError> + Send + Sync>;
 
 /// Verifies signed requests for one application and routes to registered handlers.
 ///
@@ -24,6 +26,7 @@ type ModalHandler =
 pub struct CommandDispatcher {
     verifier: InteractionVerifier,
     commands: HashMap<CommandId, CommandHandler>,
+    context_menus: HashMap<CommandId, ContextHandler>,
     autocomplete: HashMap<CommandId, AutocompleteHandler>,
     components: HashMap<CustomId, ComponentHandler>,
     modals: HashMap<CustomId, ModalHandler>,
@@ -34,6 +37,7 @@ impl CommandDispatcher {
         Ok(Self {
             verifier: InteractionVerifier::new(application)?,
             commands: HashMap::new(),
+            context_menus: HashMap::new(),
             autocomplete: HashMap::new(),
             components: HashMap::new(),
             modals: HashMap::new(),
@@ -61,7 +65,28 @@ impl CommandDispatcher {
         + Sync
         + 'static,
     ) -> Result<(), InteractionError> {
+        if self.context_menus.contains_key(&id) {
+            return Err(InteractionError::DuplicateHandler);
+        }
         let Entry::Vacant(entry) = self.commands.entry(id) else {
+            return Err(InteractionError::DuplicateHandler);
+        };
+        entry.insert(Box::new(handler));
+        Ok(())
+    }
+
+    pub fn register_context_menu(
+        &mut self,
+        id: CommandId,
+        handler: impl Fn(&ContextMenuInteraction) -> Result<CommandResponse, InteractionError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<(), InteractionError> {
+        if self.commands.contains_key(&id) {
+            return Err(InteractionError::DuplicateHandler);
+        }
+        let Entry::Vacant(entry) = self.context_menus.entry(id) else {
             return Err(InteractionError::DuplicateHandler);
         };
         entry.insert(Box::new(handler));
@@ -87,6 +112,17 @@ impl CommandDispatcher {
         &mut self,
         id: CustomId,
         handler: impl Fn(&ModalSubmission) -> Result<CommandMessage, InteractionError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<(), InteractionError> {
+        self.register_modal_response(id, move |modal| handler(modal).map(ModalResponse::Message))
+    }
+
+    pub fn register_modal_response(
+        &mut self,
+        id: CustomId,
+        handler: impl Fn(&ModalSubmission) -> Result<ModalResponse, InteractionError>
         + Send
         + Sync
         + 'static,
@@ -121,7 +157,24 @@ impl CommandDispatcher {
         timestamp: &str,
         body: &[u8],
     ) -> Result<InteractionResponse, InteractionError> {
-        match self.verifier.verify(signature, timestamp, body)? {
+        self.route(self.verifier.verify(signature, timestamp, body)?)
+    }
+
+    #[cfg(feature = "interaction-webhooks")]
+    pub fn dispatch_with_token(
+        &self,
+        signature: &str,
+        timestamp: &str,
+        body: &[u8],
+    ) -> Result<(InteractionResponse, Option<super::InteractionToken>), InteractionError> {
+        let verified = self
+            .verifier
+            .verify_with_token(signature, timestamp, body)?;
+        Ok((self.route(verified.interaction)?, verified.token))
+    }
+
+    fn route(&self, interaction: Interaction) -> Result<InteractionResponse, InteractionError> {
+        match interaction {
             Interaction::Ping => Ok(InteractionResponse::Pong),
             Interaction::Command(command) => {
                 let handler = self
@@ -137,6 +190,13 @@ impl CommandDispatcher {
                     .ok_or(InteractionError::HandlerNotFound)?;
                 input.respond(handler(&input)?)
             }
+            Interaction::ContextMenu(input) => {
+                let handler = self
+                    .context_menus
+                    .get(&input.command_id)
+                    .ok_or(InteractionError::HandlerNotFound)?;
+                handler(&input).map(Into::into)
+            }
             Interaction::Component(component) => {
                 let handler = self
                     .components
@@ -149,7 +209,7 @@ impl CommandDispatcher {
                     .modals
                     .get(&modal.custom_id)
                     .ok_or(InteractionError::HandlerNotFound)?;
-                handler(&modal).map(InteractionResponse::Message)
+                handler(&modal).map(Into::into)
             }
         }
     }

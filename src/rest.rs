@@ -1,8 +1,14 @@
 //! Bot-authenticated Discord REST v10 and per-client rate-limit coordination.
 
+mod attachments;
 mod commands;
+mod guilds;
 mod messages;
 mod rate_limits;
+#[cfg(feature = "interaction-webhooks")]
+mod webhooks;
+#[cfg(feature = "interaction-webhooks")]
+pub use webhooks::{InteractionResponseSession, InteractionWebhooks, WebhookError};
 #[cfg(test)]
 mod tests;
 
@@ -22,10 +28,14 @@ use ureq::{
 use crate::{
     API_VERSION, Application, ApplicationId, BotToken, ChannelId, GuildId, MessageId, UserId,
 };
+pub use attachments::{AttachmentUpload, MessageAttachment};
 use commands::CommandOperation;
 pub use commands::{
-    ChatInputCommand, Command, CommandOptionDefinition, CommandScope, RegisteredCommandOption,
+    ChatInputCommand, Command, CommandOptionDefinition, CommandScope, ContextMenuCommand,
+    RegisteredCommandOption,
 };
+use guilds::GuildOperation;
+pub use guilds::{GuildMember, GuildRole, MemberPage, Permissions, RoleDraft};
 pub use messages::{MessageCursor, MessageDraft, MessagePage};
 use rate_limits::RateLimits;
 
@@ -47,6 +57,8 @@ pub enum RestError {
     InvalidCredential,
     InvalidCommand,
     InvalidMessage,
+    InvalidGuildChange,
+    InvalidAttachment,
     Timeout,
     Transport,
     StateUnavailable,
@@ -73,6 +85,10 @@ impl fmt::Display for RestError {
                 f.write_str("invalid Discord message text, nonce, or page size")
             }
             Self::Timeout => f.write_str("Discord REST request timed out"),
+            Self::InvalidGuildChange => f.write_str("invalid Discord guild resource parameters"),
+            Self::InvalidAttachment => {
+                f.write_str("invalid Discord attachment name, count, or size")
+            }
             Self::Transport => f.write_str("Discord REST transport failed"),
             Self::StateUnavailable => f.write_str("Discord REST rate-limit state is unavailable"),
             Self::Http {
@@ -112,6 +128,8 @@ pub struct RestClient {
     agent: Agent,
     base: String,
     limits: Mutex<RateLimits>,
+    #[cfg(feature = "gateway")]
+    pub(crate) identify_admission: Mutex<crate::gateway::IdentifyAdmission>,
 }
 
 impl RestClient {
@@ -137,6 +155,8 @@ impl RestClient {
             agent: discord_agent(),
             base,
             limits: Mutex::new(RateLimits::default()),
+            #[cfg(feature = "gateway")]
+            identify_admission: Mutex::default(),
         })
     }
 
@@ -197,6 +217,16 @@ impl RestClient {
         body: Option<Vec<u8>>,
         finish: impl FnOnce(&mut Response<ureq::Body>) -> Result<T, RestError>,
     ) -> Result<T, RestError> {
+        self.execute_content(route, body, "application/json", finish)
+    }
+
+    fn execute_content<T>(
+        &self,
+        route: Route,
+        body: Option<Vec<u8>>,
+        content_type: &str,
+        finish: impl FnOnce(&mut Response<ureq::Body>) -> Result<T, RestError>,
+    ) -> Result<T, RestError> {
         // Keep one in-flight request through response processing. A 429 can
         // carry its global limit in the body rather than the headers.
         // try_lock provides backpressure without a queue or a sleeping waiter.
@@ -206,20 +236,30 @@ impl RestClient {
         })?;
         limits.check(route, Instant::now())?;
         let url = format!("{}{}", self.base, route.path());
+        let method = route.method();
+        let empty_put = body.is_none() && method == Method::PUT;
         let request = Request::builder()
-            .method(route.method())
+            .method(method)
             .uri(url)
             .header(header::AUTHORIZATION, &self.authorization);
         let mut response = match body {
             Some(body) => self.agent.run(
                 request
-                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::CONTENT_TYPE, content_type)
                     .body(body)
                     .map_err(|_| RestError::Transport)?,
             ),
-            None => self
-                .agent
-                .run(request.body(()).map_err(|_| RestError::Transport)?),
+            None => {
+                // ureq's HTTP/1.1 PUT defaults to chunked framing without an
+                // explicit length. Role grants have an empty request body.
+                let request = if empty_put {
+                    request.header(header::CONTENT_LENGTH, "0")
+                } else {
+                    request
+                };
+                self.agent
+                    .run(request.body(()).map_err(|_| RestError::Transport)?)
+            }
         }
         .map_err(request_error)?;
 
@@ -314,6 +354,7 @@ enum Route {
     User(UserId),
     Channel(ChannelId),
     Guild(GuildId),
+    GuildResource(GuildId, GuildOperation),
     Message(ChannelId, MessageId),
     ListMessages(ChannelId, MessagePage),
     CreateMessage(ChannelId),
@@ -332,6 +373,7 @@ impl Route {
             Self::CreateMessage(_) => Method::POST,
             Self::UpdateMessage(_, _) => Method::PATCH,
             Self::DeleteMessage(_, _) => Method::DELETE,
+            Self::GuildResource(_, operation) => operation.method(),
             _ => Method::GET,
         }
     }
@@ -342,6 +384,7 @@ impl Route {
             Self::User(id) => format!("/users/{id}"),
             Self::Channel(id) => format!("/channels/{id}"),
             Self::Guild(id) => format!("/guilds/{id}"),
+            Self::GuildResource(id, operation) => operation.path(id),
             Self::Message(channel, id)
             | Self::UpdateMessage(channel, id)
             | Self::DeleteMessage(channel, id) => {
@@ -394,6 +437,8 @@ pub struct Message {
     pub channel_id: ChannelId,
     pub author: User,
     pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

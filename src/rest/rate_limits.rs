@@ -7,6 +7,8 @@ use serde::Deserialize;
 use ureq::http::HeaderMap;
 
 use super::{CommandOperation, RateLimitScope, RestError, Route};
+#[cfg(feature = "interaction-webhooks")]
+use crate::InteractionId;
 use crate::{ChannelId, GuildId};
 
 const MAX_ACTIVE_LIMITS: usize = 2048;
@@ -19,6 +21,7 @@ enum RouteKind {
     User,
     Channel,
     Guild,
+    GuildResource(super::guilds::GuildRoute),
     Message,
     ListMessages,
     CreateMessage,
@@ -29,6 +32,8 @@ enum RouteKind {
         operation: CommandRoute,
     },
     GatewayBot,
+    #[cfg(feature = "interaction-webhooks")]
+    Webhook(WebhookRoute),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -45,6 +50,34 @@ enum Major {
     None,
     Channel(ChannelId),
     Guild(GuildId),
+    #[cfg(feature = "interaction-webhooks")]
+    Interaction(InteractionId),
+}
+
+#[cfg(feature = "interaction-webhooks")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum WebhookRoute {
+    Create,
+    Read(bool),
+    Edit(bool),
+    Delete(bool),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RateRoute(RouteKind, Major);
+
+impl From<Route> for RateRoute {
+    fn from(route: Route) -> Self {
+        let (kind, major) = classify(route);
+        Self(kind, major)
+    }
+}
+
+#[cfg(feature = "interaction-webhooks")]
+impl RateRoute {
+    pub(super) const fn webhook(interaction: InteractionId, route: WebhookRoute) -> Self {
+        Self(RouteKind::Webhook(route), Major::Interaction(interaction))
+    }
 }
 
 fn classify(route: Route) -> (RouteKind, Major) {
@@ -53,6 +86,10 @@ fn classify(route: Route) -> (RouteKind, Major) {
         Route::User(_) => (RouteKind::User, Major::None),
         Route::Channel(id) => (RouteKind::Channel, Major::Channel(id)),
         Route::Guild(id) => (RouteKind::Guild, Major::Guild(id)),
+        Route::GuildResource(id, operation) => (
+            RouteKind::GuildResource(operation.route()),
+            Major::Guild(id),
+        ),
         Route::Message(id, _) => (RouteKind::Message, Major::Channel(id)),
         Route::ListMessages(id, _) => (RouteKind::ListMessages, Major::Channel(id)),
         Route::CreateMessage(id) => (RouteKind::CreateMessage, Major::Channel(id)),
@@ -115,13 +152,17 @@ pub(super) struct RateLimits {
 }
 
 impl RateLimits {
-    pub(super) fn check(&mut self, route: Route, now: Instant) -> Result<(), RestError> {
+    pub(super) fn check(
+        &mut self,
+        route: impl Into<RateRoute>,
+        now: Instant,
+    ) -> Result<(), RestError> {
         self.limits
             .retain(|_, cooldown| !cooldown.remaining(now).is_zero());
         if let Some(error) = self.global.and_then(|limit| limit.error(now)) {
             return Err(error);
         }
-        let (kind, major) = classify(route);
+        let RateRoute(kind, major) = route.into();
         let route_limit = self.limits.get(&(LimitKey::Route(kind), major)).copied();
         let shared_limit = self.buckets.get(&kind).and_then(|bucket| {
             self.limits
@@ -139,8 +180,14 @@ impl RateLimits {
         }
     }
 
-    pub(super) fn observe(&mut self, route: Route, headers: &HeaderMap, now: Instant) {
-        let (kind, _) = classify(route);
+    pub(super) fn observe(
+        &mut self,
+        route: impl Into<RateRoute>,
+        headers: &HeaderMap,
+        now: Instant,
+    ) {
+        let route = route.into();
+        let RateRoute(kind, _) = route;
         if let Some(bucket) = header(headers, "x-ratelimit-bucket")
             .filter(|bucket| !bucket.is_empty() && bucket.len() <= MAX_BUCKET_LENGTH)
         {
@@ -158,11 +205,12 @@ impl RateLimits {
 
     pub(super) fn observe_rejection(
         &mut self,
-        route: Route,
+        route: impl Into<RateRoute>,
         headers: &HeaderMap,
         body: Option<RateLimitBody>,
         now: Instant,
     ) -> RestError {
+        let route = route.into();
         let header_scope = header(headers, "x-ratelimit-scope");
         let body = body.unwrap_or_default();
         let scope = if body.global
@@ -184,7 +232,13 @@ impl RateLimits {
             .unwrap_or(RestError::RateLimited { scope, retry_after })
     }
 
-    fn record(&mut self, route: Route, duration: Duration, scope: RateLimitScope, now: Instant) {
+    fn record(
+        &mut self,
+        route: RateRoute,
+        duration: Duration,
+        scope: RateLimitScope,
+        now: Instant,
+    ) {
         let cooldown = Cooldown {
             started: now,
             duration,
@@ -194,7 +248,7 @@ impl RateLimits {
             self.record_global(cooldown);
             return;
         }
-        let (kind, major) = classify(route);
+        let RateRoute(kind, major) = route;
         let route_key = LimitKey::Route(kind);
         let bucket_key = self.buckets.get(&kind).cloned().map(LimitKey::Bucket);
         for key in [Some(route_key), bucket_key].into_iter().flatten() {

@@ -14,6 +14,169 @@ use crate::{
 
 const TOKEN: &str = "bot-fixture.only";
 
+#[test]
+fn context_menu_registration_omits_slash_fields_and_preserves_type_and_scope() {
+    use crate::commands::ContextCommandKind;
+
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "POST /api/v10/applications/42/guilds/10/commands HTTP/1.1",
+            request_json: Some(json!({"type":3,"name":"Inspect Message"})),
+            status: "201 Created",
+            headers: "",
+            body: r#"{"id":"80","application_id":"42","guild_id":"10","name":"Inspect Message","type":3,"description":""}"#,
+        },
+        Reply {
+            request_line: "PATCH /api/v10/applications/42/guilds/10/commands/80 HTTP/1.1",
+            request_json: Some(json!({"name":"Read Message"})),
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"80","application_id":"42","guild_id":"10","name":"Read Message","type":3,"description":""}"#,
+        },
+    ]);
+    let scope = CommandScope::Guild(GuildId::new(10).unwrap());
+    let definition =
+        ContextMenuCommand::new(ContextCommandKind::Message, "Inspect Message").unwrap();
+    let registered = client.create_context_command(scope, &definition).unwrap();
+    assert_eq!(registered.kind, 3);
+    let renamed = ContextMenuCommand::new(ContextCommandKind::Message, "Read Message").unwrap();
+    assert_eq!(
+        client
+            .update_context_command(scope, registered.id, &renamed)
+            .unwrap()
+            .name,
+        "Read Message"
+    );
+    assert_eq!(
+        ContextMenuCommand::new(ContextCommandKind::User, "\r\n"),
+        Err(RestError::InvalidCommand)
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn guild_role_management_preserves_permission_precision_and_targets() {
+    use crate::RoleId;
+
+    const ROLE: &str = r#"{"id":"18","name":"Reader","permissions":"18446744073709551616","position":1,"managed":false}"#;
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "POST /api/v10/guilds/10/roles HTTP/1.1",
+            request_json: Some(json!({"name":"Reader","permissions":"18446744073709551616"})),
+            status: "200 OK",
+            headers: "",
+            body: ROLE,
+        },
+        Reply {
+            request_line: "GET /api/v10/guilds/10/roles HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"[{"id":"18","name":"Reader","permissions":"18446744073709551616","position":1,"managed":false}]"#,
+        },
+        Reply {
+            request_line: "PATCH /api/v10/guilds/10/roles/18 HTTP/1.1",
+            request_json: Some(json!({"name":"Guest","permissions":"0"})),
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"18","name":"Guest","permissions":"0","position":1,"managed":false}"#,
+        },
+        Reply {
+            request_line: "DELETE /api/v10/guilds/10/roles/18 HTTP/1.1",
+            request_json: None,
+            status: "204 No Content",
+            headers: "",
+            body: "",
+        },
+    ]);
+    let guild = GuildId::new(10).unwrap();
+    let id = RoleId::new(18).unwrap();
+    let bits = Permissions::try_from("018446744073709551616".to_owned()).unwrap();
+    assert_eq!(bits.as_u64(), None);
+    let role = client
+        .create_guild_role(guild, &RoleDraft::new("Reader", bits.clone()).unwrap())
+        .unwrap();
+    assert_eq!(role.id, id);
+    assert_eq!(role.permissions, bits);
+    assert_eq!(client.guild_roles(guild).unwrap(), vec![role]);
+    assert_eq!(
+        client
+            .edit_guild_role(
+                guild,
+                id,
+                &RoleDraft::new("Guest", Permissions::from_bits(0)).unwrap()
+            )
+            .unwrap()
+            .name,
+        "Guest"
+    );
+    assert_eq!(client.delete_guild_role(guild, id), Ok(()));
+    assert!(Permissions::try_from("-1".to_owned()).is_err());
+    server.join().unwrap();
+}
+
+#[test]
+fn member_management_uses_guild_scoped_routes_and_checks_user_identity() {
+    use crate::RoleId;
+
+    const MEMBER: &str = r#"{"user":{"id":"17","username":"fixture"},"nick":null,"roles":["18"]}"#;
+    let (client, server) = fixture(vec![
+        Reply {
+            request_line: "GET /api/v10/guilds/10/members?limit=20&after=16 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"[{"user":{"id":"17","username":"fixture"},"nick":"Fixture","roles":[]}]"#,
+        },
+        Reply {
+            request_line: "PUT /api/v10/guilds/10/members/17/roles/18 HTTP/1.1",
+            request_json: None,
+            status: "204 No Content",
+            headers: "",
+            body: "",
+        },
+        Reply {
+            request_line: "PATCH /api/v10/guilds/10/members/17 HTTP/1.1",
+            request_json: Some(json!({"nick":null})),
+            status: "200 OK",
+            headers: "",
+            body: MEMBER,
+        },
+        Reply {
+            request_line: "GET /api/v10/guilds/10/members/16 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: MEMBER,
+        },
+        Reply {
+            request_line: "DELETE /api/v10/guilds/10/members/17/roles/18 HTTP/1.1",
+            request_json: None,
+            status: "204 No Content",
+            headers: "",
+            body: "",
+        },
+    ]);
+    let guild = GuildId::new(10).unwrap();
+    let user = UserId::new(17).unwrap();
+    let after = UserId::new(16).unwrap();
+    let role = RoleId::new(18).unwrap();
+    let page = MemberPage::new(20).unwrap().after(after);
+    assert_eq!(client.guild_members(guild, page).unwrap()[0].user.id, user);
+    assert_eq!(client.grant_member_role(guild, user, role), Ok(()));
+    assert_eq!(
+        client.set_member_nickname(guild, user, None).unwrap().roles,
+        vec![role]
+    );
+    assert_eq!(
+        client.guild_member(guild, after),
+        Err(RestError::IdentityMismatch)
+    );
+    assert_eq!(client.revoke_member_role(guild, user, role), Ok(()));
+    assert_eq!(MemberPage::new(1001), Err(RestError::InvalidGuildChange));
+    server.join().unwrap();
+}
+
 struct Reply {
     request_line: &'static str,
     request_json: Option<Value>,
@@ -45,7 +208,8 @@ fn fixture(replies: Vec<Reply>) -> (RestClient, JoinHandle<()>) {
             assert_ne!(reader.read_line(&mut line).unwrap(), 0);
             assert_eq!(line.trim_end(), reply.request_line);
             let mut auth = None;
-            let mut content_length = 0;
+            let mut content_length = None;
+            let mut uses_transfer_encoding = false;
             loop {
                 line.clear();
                 assert_ne!(reader.read_line(&mut line).unwrap(), 0);
@@ -57,16 +221,23 @@ fn fixture(replies: Vec<Reply>) -> (RestClient, JoinHandle<()>) {
                     auth = Some(value.trim().to_owned());
                 }
                 if name.eq_ignore_ascii_case("content-length") {
-                    content_length = value.trim().parse().unwrap();
+                    content_length = Some(value.trim().parse().unwrap());
+                }
+                if name.eq_ignore_ascii_case("transfer-encoding") {
+                    uses_transfer_encoding = true;
                 }
             }
             assert_eq!(auth.as_deref(), Some("Bot bot-fixture.only"));
             if let Some(expected) = reply.request_json {
-                let mut body = vec![0; content_length];
+                let mut body = vec![0; content_length.unwrap()];
                 reader.read_exact(&mut body).unwrap();
                 assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
             } else {
-                assert_eq!(content_length, 0);
+                assert_eq!(content_length.unwrap_or(0), 0);
+                if reply.request_line.starts_with("PUT ") {
+                    assert_eq!(content_length, Some(0));
+                    assert!(!uses_transfer_encoding);
+                }
             }
             write!(
                 stream,

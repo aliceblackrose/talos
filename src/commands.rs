@@ -9,6 +9,26 @@ pub(crate) const MAX_CHOICES: usize = 25;
 const MAX_INTEGER: i64 = (1_i64 << 53) - 1;
 const MAX_NUMBER: f64 = (1_u64 << 53) as f64;
 
+/// Selects a user or message in Discord's context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ContextCommandKind {
+    User = 2,
+    Message = 3,
+}
+
+impl Serialize for ContextCommandKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(*self as u8)
+    }
+}
+
+pub(crate) fn valid_context_name(name: &str) -> bool {
+    (1..=32).contains(&name.chars().count())
+        && !name.trim().is_empty()
+        && !name.chars().any(char::is_control)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CommandOptionKind {

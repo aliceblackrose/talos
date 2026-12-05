@@ -40,6 +40,15 @@
   Commands and components can open text-input modals using Label components.
   Signed submissions also accept text inputs in older Action Rows. Component
   and modal handlers receive verified actor and source IDs with their input.
+- Deferred callbacks carry only the supported visibility flag. The optional
+  interaction-webhook client consumes credentials from authenticated deliveries
+  and binds them to the configured application. The lifetime is bounded by the
+  signed timestamp and interaction creation time. Webhook routes use libcurl
+  with per-handle wire tracing disabled because Discord puts the credential in
+  the request path. The existing rate-limit coordinator keys these requests
+  by interaction ID. Once the adapter delivers a deferred acknowledgement, the
+  response session requires an explicit original-message edit before creating
+  a follow-up.
 - REST uses `ureq` synchronously with the platform TLS trust store, fixed
   Discord v10 origin, disabled redirects, a 10-second deadline and an 8 MiB
   response cap. Resource reads check the returned IDs. Command requests support
@@ -65,10 +74,13 @@
   follows `NO_PROXY`. The caller drives the future on its executor. The session
   binds READY to the configured application, validates the resume host, and
   tracks the most recent delivered sequence. Connection setup, handshake,
-  writes and heartbeat acknowledgements have deadlines. The initial session
-  supports one shard and uncompressed JSON dispatch. Message creation dispatches
-  can use the REST message type. Sharding, compression, reconnect scheduling,
-  and decoding additional dispatch types remain open.
+  writes and heartbeat acknowledgements have deadlines. Shards sharing a
+  REST client coordinate the Identify budget and concurrency buckets. READY
+  is checked against the configured shard. Resume retries are bounded and
+  fresh Identify requires discovery. Typed dispatches reuse REST types for
+  message, channel, member, and role data. Optional zlib-stream and
+  zstd-stream compression keep one decoding context per socket and bound
+  both inbound and decompressed message sizes.
 
 ## Protocol references
 

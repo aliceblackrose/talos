@@ -1,6 +1,16 @@
-//! Optional single-shard Discord Gateway v10 session over a secure WebSocket.
+//! Discord Gateway v10 sessions over secure WebSockets.
 
+mod admission;
+mod compression;
+mod events;
 mod socket;
+pub(crate) use admission::IdentifyAdmission;
+pub use admission::Shard;
+pub use compression::GatewayCompression;
+pub use events::{
+    DispatchData, GuildMemberEvent, GuildMemberRemoveEvent, GuildRoleDeleteEvent, GuildRoleEvent,
+    MessageDeleteEvent,
+};
 #[cfg(test)]
 mod tests;
 
@@ -66,9 +76,11 @@ impl Dispatch {
         if self.name != "MESSAGE_CREATE" {
             return Ok(None);
         }
-        Message::deserialize(&self.data)
-            .map(Some)
-            .map_err(|_| GatewayError::InvalidPayload)
+        self.decode().map(Some)
+    }
+
+    fn decode<'a, T: Deserialize<'a>>(&'a self) -> Result<T, GatewayError> {
+        T::deserialize(&self.data).map_err(|_| GatewayError::InvalidPayload)
     }
 }
 
@@ -93,6 +105,14 @@ pub enum GatewayError {
         retry_after: Duration,
     },
     IdentifyRequired,
+    InvalidShard,
+    ShardCountConflict,
+    ShardMismatch,
+    InvalidResumePolicy,
+    IdentifyRateLimited {
+        retry_after: Duration,
+    },
+    IdentifyStateUnavailable,
     Handshake,
     TimedOut,
     Transport,
@@ -102,6 +122,7 @@ pub enum GatewayError {
         status: u16,
     },
     InvalidPayload,
+    CompressionUnavailable,
     IdentityMismatch,
     Randomness,
     HeartbeatTimeout,
@@ -130,6 +151,19 @@ impl fmt::Display for GatewayError {
                 )
             }
             Self::IdentifyRequired => f.write_str("new Gateway discovery is required"),
+            Self::InvalidShard => f.write_str("invalid Discord Gateway shard index or count"),
+            Self::ShardCountConflict => f.write_str(
+                "Gateway clients sharing this REST client must use the same shard count",
+            ),
+            Self::ShardMismatch => {
+                f.write_str("Discord Gateway READY belongs to a different shard")
+            }
+            Self::InvalidResumePolicy => f.write_str("invalid Discord Gateway Resume retry policy"),
+            Self::IdentifyRateLimited { retry_after } => write!(
+                f,
+                "Gateway Identify bucket is cooling down for {retry_after:?}"
+            ),
+            Self::IdentifyStateUnavailable => f.write_str("Gateway Identify state is unavailable"),
             Self::Handshake => f.write_str("Discord Gateway WebSocket handshake failed"),
             Self::TimedOut => f.write_str("Discord Gateway operation timed out"),
             Self::Transport => f.write_str("Discord Gateway transport failed"),
@@ -142,6 +176,9 @@ impl fmt::Display for GatewayError {
                 "Discord Gateway HTTP CONNECT proxy returned HTTP {status}"
             ),
             Self::InvalidPayload => f.write_str("invalid Discord Gateway payload"),
+            Self::CompressionUnavailable => {
+                f.write_str("could not initialize Discord Gateway decompression")
+            }
             Self::IdentityMismatch => {
                 f.write_str("Discord Gateway authenticated another application")
             }
@@ -170,10 +207,58 @@ impl From<RestError> for GatewayError {
     }
 }
 
+/// Limits how many Resume attempts a Gateway run can make after disconnects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResumePolicy {
+    retries: u8,
+    initial_delay: Duration,
+    max_delay: Duration,
+}
+
+impl ResumePolicy {
+    pub fn new(
+        retries: u8,
+        initial_delay: Duration,
+        max_delay: Duration,
+    ) -> Result<Self, GatewayError> {
+        if retries == 0
+            || initial_delay.is_zero()
+            || initial_delay > max_delay
+            || Instant::now().checked_add(max_delay).is_none()
+        {
+            return Err(GatewayError::InvalidResumePolicy);
+        }
+        Ok(Self {
+            retries,
+            initial_delay,
+            max_delay,
+        })
+    }
+
+    fn delays(self) -> impl Iterator<Item = Duration> {
+        std::iter::successors(Some(self.initial_delay), move |delay| {
+            Some(delay.saturating_mul(2).min(self.max_delay))
+        })
+        .take(usize::from(self.retries))
+    }
+}
+
+impl Default for ResumePolicy {
+    fn default() -> Self {
+        Self {
+            retries: 3,
+            initial_delay: Duration::from_secs(1),
+            max_delay: Duration::from_secs(8),
+        }
+    }
+}
+
 /// Application-bound Gateway client. The caller drives the session future.
 pub struct Gateway<'a> {
     rest: &'a RestClient,
     intents: Intents,
+    shard: Shard,
+    compression: GatewayCompression,
     initial_host: Option<GatewayHost>,
     session: Option<Session>,
 }
@@ -182,6 +267,26 @@ impl<'a> Gateway<'a> {
     /// Performs blocking REST discovery, verifies the token's application,
     /// and checks Discord's suggested shard count and session-start budget.
     pub fn discover(rest: &'a RestClient, intents: Intents) -> Result<Self, GatewayError> {
+        Self::discover_shard(rest, intents, Shard::single())
+    }
+
+    /// Performs discovery for one shard. All shards of the application should
+    /// share the same REST client to coordinate Identify buckets and quota.
+    pub fn discover_shard(
+        rest: &'a RestClient,
+        intents: Intents,
+        shard: Shard,
+    ) -> Result<Self, GatewayError> {
+        Self::discover_with_compression(rest, intents, shard, GatewayCompression::None)
+    }
+
+    /// Selects a transport encoding for the new session and its future Resume attempts.
+    pub fn discover_with_compression(
+        rest: &'a RestClient,
+        intents: Intents,
+        shard: Shard,
+        compression: GatewayCompression,
+    ) -> Result<Self, GatewayError> {
         rest.current_application()?;
         let info = rest.gateway_bot()?;
         let limit = info.session_start_limit;
@@ -192,7 +297,7 @@ impl<'a> Gateway<'a> {
         {
             return Err(GatewayError::InvalidDiscovery);
         }
-        if info.shards > 1 {
+        if info.shards > shard.total() {
             return Err(GatewayError::ShardingRequired {
                 recommended_shards: info.shards,
             });
@@ -202,12 +307,23 @@ impl<'a> Gateway<'a> {
                 retry_after: Duration::from_millis(limit.reset_after),
             });
         }
+        let host = GatewayHost::parse(&info.url)?;
+        rest.identify_admission
+            .lock()
+            .map_err(|_| GatewayError::IdentifyStateUnavailable)?
+            .observe(shard, &limit, Instant::now())?;
         Ok(Self {
             rest,
             intents,
-            initial_host: Some(GatewayHost::parse(&info.url)?),
+            shard,
+            compression,
+            initial_host: Some(host),
             session: None,
         })
+    }
+
+    pub const fn shard(&self) -> Shard {
+        self.shard
     }
 
     pub const fn can_resume(&self) -> bool {
@@ -227,14 +343,38 @@ impl<'a> Gateway<'a> {
     ) -> Result<(), GatewayError> {
         let (host, start) = self.start()?;
         let result = async {
-            let mut connection = Connection::connect(&host).await?;
+            let mut connection = Connection::connect(&host, self.compression).await?;
             self.drive(&mut connection, start, &mut handle).await
         }
         .await;
         self.finish(result)
     }
 
-    fn start(&mut self) -> Result<(GatewayHost, Value), GatewayError> {
+    /// Runs the session and applies bounded backoff to recoverable disconnects.
+    /// Discord requiring a fresh Identify is returned to the caller for
+    /// rediscovery. Dropping the future stops further connection attempts.
+    pub async fn run_with_resume(
+        &mut self,
+        policy: ResumePolicy,
+        mut handle: impl FnMut(Dispatch) -> ControlFlow<()>,
+    ) -> Result<(), GatewayError> {
+        let mut delays = policy.delays();
+        loop {
+            let result = self.run(&mut handle).await;
+            if !self.can_resume() || !matches!(result, Err(error) if can_retry_resume(error)) {
+                return result;
+            }
+            let Some(delay) = delays.next() else {
+                return result;
+            };
+            let deadline = Instant::now()
+                .checked_add(delay)
+                .ok_or(GatewayError::InvalidResumePolicy)?;
+            Timer::at(deadline).await;
+        }
+    }
+
+    fn start(&self) -> Result<(GatewayHost, Value), GatewayError> {
         let token = self.rest.gateway_token()?;
         let (host, start) = match self.session.as_ref() {
             Some(session) => (
@@ -247,11 +387,12 @@ impl<'a> Gateway<'a> {
             ),
             None => (
                 self.initial_host
-                    .take()
+                    .clone()
                     .ok_or(GatewayError::IdentifyRequired)?,
                 json!({"op": 2, "d": {
                     "token": token,
                     "intents": self.intents.0,
+                    "shard": self.shard.wire(),
                     "properties": {"os": std::env::consts::OS, "browser": "talos", "device": "talos"}
                 }}),
             ),
@@ -270,7 +411,8 @@ impl<'a> Gateway<'a> {
             Err(
                 GatewayError::IdentityMismatch
                 | GatewayError::InvalidPayload
-                | GatewayError::InvalidUrl,
+                | GatewayError::InvalidUrl
+                | GatewayError::ShardMismatch,
             ) => {
                 self.session = None;
             }
@@ -285,10 +427,10 @@ impl<'a> Gateway<'a> {
         start: Value,
         handle: &mut impl FnMut(Dispatch) -> ControlFlow<()>,
     ) -> Result<(), GatewayError> {
-        let mut buffer = Vec::new();
+        let mut decoder = compression::Decoder::new(self.compression)?;
         let hello = before(
             Instant::now() + HELLO_TIMEOUT,
-            socket::receive(&mut connection.receiver, &mut buffer),
+            socket::receive(&mut connection.receiver, &mut decoder),
         )
         .await??;
         if hello.op != 10 {
@@ -298,11 +440,28 @@ impl<'a> Gateway<'a> {
             serde_json::from_value(hello.data).map_err(|_| GatewayError::InvalidPayload)?;
         let mut heartbeat = Heartbeat::new(hello.heartbeat_interval)?;
         let write_deadline = Instant::now() + WRITE_TIMEOUT;
-        socket::send(&mut connection.sender, start, write_deadline).await?;
+        if self.session.is_none() {
+            let reservation = self
+                .rest
+                .identify_admission
+                .lock()
+                .map_err(|_| GatewayError::IdentifyStateUnavailable)?
+                .reserve(self.shard, Instant::now())?;
+            self.initial_host = None;
+            let result = socket::send(&mut connection.sender, start, write_deadline).await;
+            self.rest
+                .identify_admission
+                .lock()
+                .map_err(|_| GatewayError::IdentifyStateUnavailable)?
+                .finish_write(reservation, Instant::now());
+            result?;
+        } else {
+            socket::send(&mut connection.sender, start, write_deadline).await?;
+        }
         let mut session_deadline = Some(Instant::now() + SESSION_TIMEOUT);
         loop {
             let frame = {
-                let mut receive = pin!(socket::receive(&mut connection.receiver, &mut buffer));
+                let mut receive = pin!(socket::receive(&mut connection.receiver, &mut decoder));
                 loop {
                     let heartbeat_deadline = heartbeat.deadline();
                     let wake = session_deadline.map_or(heartbeat_deadline, |deadline| {
@@ -393,6 +552,11 @@ impl<'a> Gateway<'a> {
                 if ready.application.id != self.rest.application_id() {
                     return Err(GatewayError::IdentityMismatch);
                 }
+                if ready.shard.is_some_and(|shard| shard != self.shard.wire())
+                    || (self.shard.total() > 1 && ready.shard.is_none())
+                {
+                    return Err(GatewayError::ShardMismatch);
+                }
                 if ready.session_id.is_empty() || ready.session_id.len() > 256 {
                     return Err(GatewayError::InvalidPayload);
                 }
@@ -429,6 +593,24 @@ impl<'a> Gateway<'a> {
     }
 }
 
+fn can_retry_resume(error: GatewayError) -> bool {
+    matches!(
+        error,
+        GatewayError::Transport
+            | GatewayError::TimedOut
+            | GatewayError::HeartbeatTimeout
+            | GatewayError::ProxyHandshake
+            | GatewayError::ProxyRejected { status: 500..=599 }
+            | GatewayError::Reconnect {
+                recovery: Recovery::Resume
+            }
+            | GatewayError::Closed {
+                recovery: Recovery::Resume,
+                ..
+            }
+    )
+}
+
 #[derive(Deserialize)]
 struct Frame {
     op: u8,
@@ -450,6 +632,7 @@ struct Ready<'a> {
     session_id: &'a str,
     resume_gateway_url: &'a str,
     application: ReadyApplication,
+    shard: Option<[u32; 2]>,
 }
 
 #[derive(Deserialize)]

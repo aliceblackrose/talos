@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ApplicationId, CommandId, GuildId,
-    commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_name},
+    commands::{
+        CommandChoice, CommandOptionKind, ContextCommandKind, MAX_CHOICES, valid_context_name,
+        valid_name,
+    },
     installation::{InstallationContext, InteractionSurface},
 };
 
@@ -85,7 +88,14 @@ impl RestClient {
         command: &ChatInputCommand,
     ) -> Result<Command, RestError> {
         let body = serde_json::to_vec(command).map_err(|_| RestError::InvalidCommand)?;
-        self.write_command(scope, CommandOperation::Create, command, body)
+        self.write_command(
+            scope,
+            CommandOperation::Create,
+            &command.name,
+            CHAT_INPUT,
+            &command.availability,
+            body,
+        )
     }
 
     /// Replaces a chat input command's name, description and options.
@@ -113,7 +123,59 @@ impl RestClient {
             availability: &command.availability,
         })
         .map_err(|_| RestError::InvalidCommand)?;
-        self.write_command(scope, CommandOperation::Update(id), command, body)
+        self.write_command(
+            scope,
+            CommandOperation::Update(id),
+            &command.name,
+            CHAT_INPUT,
+            &command.availability,
+            body,
+        )
+    }
+
+    /// Creates or replaces a user or message context-menu command.
+    pub fn create_context_command(
+        &self,
+        scope: CommandScope,
+        command: &ContextMenuCommand,
+    ) -> Result<Command, RestError> {
+        let body = serde_json::to_vec(command).map_err(|_| RestError::InvalidCommand)?;
+        self.write_command(
+            scope,
+            CommandOperation::Create,
+            &command.name,
+            command.kind as u8,
+            &command.availability,
+            body,
+        )
+    }
+
+    /// Replaces the context-menu command's name and explicitly supplied availability.
+    pub fn update_context_command(
+        &self,
+        scope: CommandScope,
+        id: CommandId,
+        command: &ContextMenuCommand,
+    ) -> Result<Command, RestError> {
+        #[derive(Serialize)]
+        struct Update<'a> {
+            name: &'a str,
+            #[serde(flatten)]
+            availability: &'a Availability,
+        }
+        let body = serde_json::to_vec(&Update {
+            name: &command.name,
+            availability: &command.availability,
+        })
+        .map_err(|_| RestError::InvalidCommand)?;
+        self.write_command(
+            scope,
+            CommandOperation::Update(id),
+            &command.name,
+            command.kind as u8,
+            &command.availability,
+            body,
+        )
     }
 
     /// Deletes a command by its explicit ID within the given scope.
@@ -129,12 +191,12 @@ impl RestClient {
         &self,
         scope: CommandScope,
         operation: CommandOperation,
-        definition: &ChatInputCommand,
+        name: &str,
+        kind: u8,
+        availability: &Availability,
         body: Vec<u8>,
     ) -> Result<Command, RestError> {
-        if matches!(scope, CommandScope::Guild(_))
-            && definition.availability != Availability::default()
-        {
+        if matches!(scope, CommandScope::Guild(_)) && *availability != Availability::default() {
             return Err(RestError::InvalidCommand);
         }
         let command: Command = self.execute(
@@ -144,8 +206,8 @@ impl RestClient {
         )?;
         check_identity(
             self.matches_scope(&command, scope)
-                && command.name == definition.name
-                && command.kind == CHAT_INPUT
+                && command.name == name
+                && command.kind == kind
                 && !matches!(operation, CommandOperation::Update(id) if id != command.id),
         )?;
         Ok(command)
@@ -213,6 +275,61 @@ struct Availability {
     contexts: Option<Vec<InteractionSurface>>,
 }
 
+impl Availability {
+    fn new(
+        installations: Vec<InstallationContext>,
+        surfaces: Vec<InteractionSurface>,
+    ) -> Result<Self, RestError> {
+        if !(1..=2).contains(&installations.len())
+            || !(1..=3).contains(&surfaces.len())
+            || installations.len() != installations.iter().collect::<HashSet<_>>().len()
+            || surfaces.len() != surfaces.iter().collect::<HashSet<_>>().len()
+            || (surfaces.contains(&InteractionSurface::PrivateChannel)
+                && !installations.contains(&InstallationContext::User))
+        {
+            return Err(RestError::InvalidCommand);
+        }
+        Ok(Self {
+            integration_types: Some(installations),
+            contexts: Some(surfaces),
+        })
+    }
+}
+
+/// Registration data for a user or message context-menu command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContextMenuCommand {
+    #[serde(rename = "type")]
+    kind: ContextCommandKind,
+    name: String,
+    #[serde(flatten)]
+    availability: Availability,
+}
+
+impl ContextMenuCommand {
+    pub fn new(kind: ContextCommandKind, name: impl Into<String>) -> Result<Self, RestError> {
+        let name = name.into();
+        if !valid_context_name(&name) {
+            return Err(RestError::InvalidCommand);
+        }
+        Ok(Self {
+            kind,
+            name,
+            availability: Availability::default(),
+        })
+    }
+
+    /// Sets the supported installation kinds and surfaces of a global command.
+    pub fn for_contexts(
+        mut self,
+        installations: Vec<InstallationContext>,
+        surfaces: Vec<InteractionSurface>,
+    ) -> Result<Self, RestError> {
+        self.availability = Availability::new(installations, surfaces)?;
+        Ok(self)
+    }
+}
+
 impl ChatInputCommand {
     pub fn new(name: impl Into<String>, description: impl Into<String>) -> Result<Self, RestError> {
         let (name, description) = validate_labels(name.into(), description.into())?;
@@ -249,19 +366,7 @@ impl ChatInputCommand {
         installations: Vec<InstallationContext>,
         surfaces: Vec<InteractionSurface>,
     ) -> Result<Self, RestError> {
-        if !(1..=2).contains(&installations.len())
-            || !(1..=3).contains(&surfaces.len())
-            || installations.len() != installations.iter().collect::<HashSet<_>>().len()
-            || surfaces.len() != surfaces.iter().collect::<HashSet<_>>().len()
-            || (surfaces.contains(&InteractionSurface::PrivateChannel)
-                && !installations.contains(&InstallationContext::User))
-        {
-            return Err(RestError::InvalidCommand);
-        }
-        self.availability = Availability {
-            integration_types: Some(installations),
-            contexts: Some(surfaces),
-        };
+        self.availability = Availability::new(installations, surfaces)?;
         Ok(self)
     }
 }

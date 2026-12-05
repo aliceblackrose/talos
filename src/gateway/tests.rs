@@ -3,7 +3,7 @@ use futures_util::future::join;
 use soketto::handshake::{Server, server::Response};
 
 use super::*;
-use crate::{Application, BotToken};
+use crate::{Application, BotToken, GuildId, rest::SessionStartLimit};
 
 const TEST_TOKEN: &str = "fixture.only";
 
@@ -16,9 +16,25 @@ fn rest() -> RestClient {
 }
 
 fn gateway(rest: &RestClient) -> Gateway<'_> {
+    rest.identify_admission
+        .lock()
+        .unwrap()
+        .observe(
+            Shard::single(),
+            &SessionStartLimit {
+                total: 10,
+                remaining: 10,
+                reset_after: 60_000,
+                max_concurrency: 1,
+            },
+            Instant::now(),
+        )
+        .unwrap();
     Gateway {
         rest,
         intents: Intents::GUILDS,
+        shard: Shard::single(),
+        compression: GatewayCompression::None,
         initial_host: Some(GatewayHost::parse("wss://gateway.discord.gg").unwrap()),
         session: None,
     }
@@ -68,7 +84,7 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
             join(
                 async {
                     let client = TcpStream::connect(address).await.unwrap();
-                    let mut socket = socket::upgrade(client, "localhost").await.unwrap();
+                    let mut socket = socket::upgrade(client, "localhost", GatewayCompression::None).await.unwrap();
                     let (_, identify) = gateway.start().unwrap();
                     let result = gateway.drive(&mut socket, identify, &mut |event| {
                         assert_eq!(event.name, "READY");
@@ -80,7 +96,7 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
                     assert!(gateway.can_resume());
 
                     let client = TcpStream::connect(address).await.unwrap();
-                    let mut socket = socket::upgrade(client, "localhost").await.unwrap();
+                    let mut socket = socket::upgrade(client, "localhost", GatewayCompression::None).await.unwrap();
                     let (_, resume) = gateway.start().unwrap();
                     let mut dispatches = Vec::new();
                     let result = gateway.drive(&mut socket, resume, &mut |event| {
@@ -100,6 +116,7 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
                     assert_eq!(identify["op"], 2);
                     assert_eq!(identify["d"]["token"], TEST_TOKEN);
                     assert_eq!(identify["d"]["intents"], 1);
+                    assert_eq!(identify["d"]["shard"], json!([0,1]));
                     send(&mut server, json!({"op":0,"s":1,"t":"READY","d":{
                         "application":{"id":"42"},
                         "resume_gateway_url":"wss://gateway-us-east1-b.discord.gg",
@@ -134,6 +151,93 @@ fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
             ).await;
         }).await.unwrap();
     });
+}
+
+#[test]
+fn identify_admission_separates_concurrency_buckets_and_preserves_spent_quota() {
+    let now = Instant::now();
+    let zero = Shard::new(0, 3).unwrap();
+    let one = Shard::new(1, 3).unwrap();
+    let two = Shard::new(2, 3).unwrap();
+    assert_eq!(Shard::new(3, 3), Err(GatewayError::InvalidShard));
+    assert!(two.contains_guild(GuildId::new((2 << 22) + 9).unwrap()));
+    assert!(!zero.contains_guild(GuildId::new((2 << 22) + 9).unwrap()));
+    let mut admission = IdentifyAdmission::default();
+    let limit = SessionStartLimit {
+        remaining: 3,
+        total: 3,
+        reset_after: 60_000,
+        max_concurrency: 2,
+    };
+    admission.observe(zero, &limit, now).unwrap();
+    let reservation = admission.reserve(zero, now).unwrap();
+    assert!(admission.reserve(one, now).is_ok());
+    assert!(matches!(
+        admission.reserve(two, now),
+        Err(GatewayError::IdentifyRateLimited { .. })
+    ));
+    admission.finish_write(reservation, now);
+    let later = now + Duration::from_secs(5);
+    assert!(admission.reserve(two, later).is_ok());
+    admission.observe(zero, &limit, later).unwrap();
+    assert!(matches!(
+        admission.reserve(zero, later),
+        Err(GatewayError::SessionStartLimited { .. })
+    ));
+    assert_eq!(
+        admission.observe(Shard::single(), &limit, later),
+        Err(GatewayError::ShardCountConflict)
+    );
+    assert!(matches!(
+        admission.reserve(zero, now + Duration::from_secs(70)),
+        Err(GatewayError::IdentifyRequired)
+    ));
+}
+
+#[test]
+fn readiness_cannot_bind_a_session_to_the_wrong_shard() {
+    let rest = rest();
+    let mut gateway = gateway(&rest);
+    gateway.shard = Shard::new(1, 3).unwrap();
+    let (_, identify) = gateway.start().unwrap();
+    assert_eq!(identify["d"]["shard"], json!([1, 3]));
+    let payload = |shard| Frame {
+        op: 0,
+        name: Some("READY".into()),
+        sequence: Some(1),
+        data: json!({"application":{"id":"42"},"session_id":"fixture","resume_gateway_url":"wss://gateway.discord.gg","shard":shard}),
+    };
+    assert!(matches!(
+        gateway.track_dispatch(payload([0, 3]), &mut None),
+        Err(GatewayError::ShardMismatch)
+    ));
+    assert!(!gateway.can_resume());
+    assert!(gateway.track_dispatch(payload([1, 3]), &mut None).is_ok());
+    assert!(gateway.can_resume());
+}
+
+#[test]
+fn resume_policy_is_bounded_and_excludes_fresh_identify_and_fatal_failures() {
+    let policy = ResumePolicy::new(4, Duration::from_secs(1), Duration::from_secs(3)).unwrap();
+    assert_eq!(
+        policy.delays().collect::<Vec<_>>(),
+        [1, 2, 3, 3].map(Duration::from_secs)
+    );
+    assert_eq!(
+        ResumePolicy::new(0, Duration::from_secs(1), Duration::from_secs(3)),
+        Err(GatewayError::InvalidResumePolicy)
+    );
+    assert!(can_retry_resume(GatewayError::HeartbeatTimeout));
+    assert!(can_retry_resume(GatewayError::Reconnect {
+        recovery: Recovery::Resume
+    }));
+    assert!(!can_retry_resume(GatewayError::Reconnect {
+        recovery: Recovery::Identify
+    }));
+    assert!(!can_retry_resume(GatewayError::Closed {
+        code: Some(4004),
+        recovery: Recovery::Stop
+    }));
 }
 
 #[test]

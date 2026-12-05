@@ -12,12 +12,20 @@ permissions:
 
 jobs:
   core:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        toolchain: ['1.85.0', stable]
+        include:
+          - os: ubuntu-latest
+            toolchain: '1.85.0'
+          - os: ubuntu-latest
+            toolchain: stable
+          - os: windows-latest
+            toolchain: stable
+          - os: macos-latest
+            toolchain: stable
     env:
       CARGO_TERM_COLOR: always
       RUSTDOCFLAGS: '-D warnings'
@@ -37,6 +45,8 @@ jobs:
         run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - name: Tests
         run: cargo test --all-features --locked
+      - name: Smoke examples
+        run: cargo test --examples --all-features --locked
       - name: Default feature tests
         run: cargo test --no-default-features --locked
       - name: Release build

@@ -139,6 +139,8 @@ macro_rules! resource_ids {
 resource_ids!(
     /// Discord application ID, distinct from user and guild IDs.
     ApplicationId,
+    /// Discord attachment ID.
+    AttachmentId,
     /// Discord channel ID.
     ChannelId,
     /// Discord application command ID.
@@ -149,6 +151,8 @@ resource_ids!(
     InteractionId,
     /// Discord message ID.
     MessageId,
+    /// Discord role ID.
+    RoleId,
     /// Discord user ID.
     UserId,
 );

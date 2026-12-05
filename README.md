@@ -4,14 +4,31 @@ Talos is an application-first Discord API v10 library written in Rust. The
 default build provides application identity, typed Discord IDs and explicitly
 loaded credentials.
 
+## Progress stamp · December 4, 2026
+
+| Area | Current status |
+| --- | --- |
+| Interactions | Signed slash and context-menu commands, autocomplete, buttons, selects, and text-input modals. Deferred replies, original-response edits, and follow-ups are implemented. |
+| REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
+| Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream and optional zstd-stream compression, and typed message, channel, member, and role events. |
+| Verification | 61 library tests and two example tests pass on Linux. The core suite also passed on Windows and macOS. The connector decoded live Gateway HELLO messages with both compression modes, and the crate passed local packaging verification. |
+| Remaining | Authenticated Discord and OAuth2 verification. |
+
+The project is **85% complete** against the
+[completion checklist](docs/progress.md#completion-checklist). See the
+[test-guild example](docs/discord-smoke.md) and
+[verification record](docs/progress.md#transport-verification).
+
 ## Discord transports
 
 | Cargo feature | Current API |
 | --- | --- |
 | `interactions` | Verify and dispatch signed slash commands, autocomplete, buttons, selects, and text-input modals |
+| `interaction-webhooks` | Edit and delete an original interaction response, and create, read, edit, or delete follow-ups |
 | `rest` | Bot-authenticated resource reads, channel message operations, command management, and Gateway discovery |
 | `oauth2` | Discord OAuth2 code grants with S256 PKCE, token refresh, and authorized profile reads. Enables `rest`. |
-| `gateway` | Single-shard JSON WebSocket sessions with Identify, dispatch, heartbeat, Resume, and HTTP CONNECT proxy support. Enables `rest`. |
+| `gateway` | Sharded JSON WebSocket sessions with Identify coordination, dispatch, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, and zlib-stream compression. Enables `rest`. |
+| `gateway-zstd` | Adds `GatewayCompression::ZstdStream` to the Gateway connector. Enables `gateway`. |
 
 See the [architecture](docs/architecture.md) and [progress ledger](docs/progress.md).
 
@@ -68,6 +85,8 @@ failures. Deduplicate deliveries by interaction ID before applying side effects.
 Use `CommandDispatcher` to verify and route requests in one call. Register
 handlers at startup with the IDs returned by Discord. Register autocomplete
 handlers separately for commands that declare autocomplete options.
+Use `ContextMenuCommand` to register a user or message context-menu command.
+`register_context_menu` handlers receive the verified actor and typed target.
 
 Attach validated `ActionRow` values to a reply with
 `CommandMessage::with_components`. Register buttons and selects with
@@ -76,6 +95,21 @@ Attach validated `ActionRow` values to a reply with
 `CustomId`. Handlers can use the verified actor and source IDs to authorize
 changes to application data. A slash command or component handler can open a
 `Modal`, and component handlers can update their source message.
+
+### Deferred replies and follow-ups
+
+Return `CommandResponse::Deferred(DeferredVisibility::Public)` or use
+`DeferredVisibility::Ephemeral` to acknowledge work that will outlast
+Discord's three-second response deadline. Enable `interaction-webhooks` for
+`CommandDispatcher::dispatch_with_token`, which returns the callback and an
+opaque credential extracted from the verified request.
+
+After delivering the initial callback, start an `InteractionWebhooks` response
+session with `after_callback`. Finish a deferred original using
+`edit_original`, then call `create_followup` for additional messages. The
+session also supports reading, editing, and deleting original and follow-up
+messages. The credential expires within 15 minutes of the verified event.
+This client uses the interaction credential and works without bot credentials.
 
 ### REST and Gateway
 
@@ -102,6 +136,8 @@ Use `MessagePage` to list channel messages with a before, after, or around
 cursor. Text sends and edits disable mention parsing. A `MessageDraft` can
 carry a stable nonce so Discord can deduplicate an intended send within its
 nonce window.
+Use `AttachmentUpload` and `send_message_with_attachments` to upload file
+bytes, with or without accompanying text.
 
 Share a single `RestClient` for a bot token so its callers share observed
 rate limits. A rate-limited call returns its cooldown. After a timeout or
@@ -114,10 +150,18 @@ handler receives Discord dispatches and returns `ControlFlow::Continue(())`
 or `ControlFlow::Break(())` to end the session. Keep the handler brief so the
 future can service heartbeats. Inspect the returned outcome and use caller-owned
 backoff before invoking `run` again on a resumable session.
+For multiple shards, call `Gateway::discover_shard` with one `Shard` per
+index and the same `RestClient` for every shard. The client coordinates
+Discord's Identify quota and concurrency buckets. `run_with_resume` retries
+recoverable disconnects with bounded backoff. Rediscover the same shard when
+Discord requires a fresh Identify. Use `Gateway::discover_with_compression`
+with `GatewayCompression::ZlibStream` to opt into compressed inbound packets.
+With `gateway-zstd` enabled, you can select
+`GatewayCompression::ZstdStream` instead.
 The Gateway honors the environment's HTTP CONNECT proxy and `NO_PROXY`
 settings. TLS validates the Discord host whether the connection is direct or
-tunneled. Use `Dispatch::message_create` to decode message creation events
-into the same message type returned by REST.
+tunneled. Use `Dispatch::typed` for message, channel, member, and role events.
+All dispatches expose their raw JSON in `Dispatch::data`.
 
 ### Installation and OAuth2
 
@@ -160,6 +204,9 @@ cargo install cargo-deny --version 0.22.3 --locked
 cargo deny --all-features --locked check advisories licenses sources
 ```
 
-The dependency license allowlist is a proposed policy for this private crate,
-not a license grant for Talos itself. CI runs on Linux; other operating systems
-are not yet verified.
+GitHub Actions runs the core checks on Linux, Windows, and macOS.
+
+## License
+
+Talos is available under either the [MIT License](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option.

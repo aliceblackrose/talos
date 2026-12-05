@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod application;
+#[cfg(test)]
+mod benchmarks;
 mod credentials;
 mod error;
 mod id;

@@ -135,6 +135,83 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual release benchmark"]
+    fn perf_gateway_decode() {
+        use std::hint::black_box;
+
+        use serde_json::json;
+
+        for channels in [0, 160] {
+            let frames: Vec<_> = (1..=256)
+                .map(|sequence| {
+                    let frame = if channels == 0 {
+                        json!({"op":0,"s":sequence,"t":"MESSAGE_CREATE","d":{
+                            "id": (1_123_456_789_012_345_678_u64 + sequence).to_string(),
+                            "channel_id":"123456789012345679",
+                            "author":{"id":"123456789012345680","username":"fixture"},
+                            "content": format!("Status update {sequence}. The deployment finished and checks are green."),
+                            "attachments":[], "mentions":[], "embeds":[]
+                        }})
+                    } else {
+                        let channels: Vec<_> = (0..channels).map(|index| json!({
+                            "id": (1_123_456_789_012_345_678_u64 + sequence * 1000 + index).to_string(),
+                            "type": 0, "name": format!("project-{index}"), "position": index,
+                            "topic": format!("Discussion and status updates for project {index}"),
+                        })).collect();
+                        json!({"op":0,"s":sequence,"t":"GUILD_CREATE","d":{"id":"123456789012345679","channels":channels}})
+                    };
+                    serde_json::to_vec(&frame).unwrap()
+                })
+                .collect();
+            let mut compressor = Compress::new(Compression::default(), true);
+            let packets: Vec<_> = frames
+                .iter()
+                .map(|frame| compressed(&mut compressor, frame))
+                .collect();
+            let name = if channels == 0 {
+                "message-create"
+            } else {
+                "guild-create"
+            };
+            println!(
+                "FIXTURE {name} mean-plain-bytes={} mean-zlib-bytes={}",
+                frames.iter().map(Vec::len).sum::<usize>() / frames.len(),
+                packets.iter().map(Vec::len).sum::<usize>() / packets.len()
+            );
+            crate::benchmarks::measure(&format!("gateway/json/{name}"), frames.len(), || {
+                let mut decoder = Decoder::new(GatewayCompression::None).unwrap();
+                for frame in &frames {
+                    decoder.buffer().extend_from_slice(black_box(frame));
+                    black_box(decoder.frame(true).unwrap().unwrap());
+                }
+            });
+            for fragmented in [false, true] {
+                let form = if fragmented { "split" } else { "whole" };
+                crate::benchmarks::measure(
+                    &format!("gateway/zlib/{name}/{form}"),
+                    packets.len(),
+                    || {
+                        let mut decoder = Decoder::new(GatewayCompression::ZlibStream).unwrap();
+                        for packet in &packets {
+                            let packet = black_box(packet.as_slice());
+                            let tail = if fragmented {
+                                let (first, tail) = packet.split_at(packet.len() - 2);
+                                decoder.buffer().extend_from_slice(first);
+                                assert!(decoder.frame(false).unwrap().is_none());
+                                tail
+                            } else {
+                                packet
+                            };
+                            decoder.buffer().extend_from_slice(tail);
+                            black_box(decoder.frame(false).unwrap().unwrap());
+                        }
+                    },
+                );
+            }
+        }
+    }
+
+    #[test]
     fn reassembles_fragmented_packets_in_a_shared_zlib_context() {
         let mut compressor = Compress::new(Compression::default(), true);
         let mut decoder = Decoder::new(GatewayCompression::ZlibStream).unwrap();

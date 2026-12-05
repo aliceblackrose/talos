@@ -214,6 +214,9 @@ Windows, and macOS. See the [release checklist](docs/release-checklist.md) for
 the candidate gates and the [Discord smoke guide](docs/discord-smoke.md) for
 operator steps.
 
+The [local benchmarks](docs/performance.md) measure snowflake decoding,
+signed interaction verification, Gateway decoding, and REST rate limits.
+
 ## License
 
 Talos is available under either the [MIT License](LICENSE-MIT) or the

@@ -42,7 +42,9 @@ impl FromStr for Snowflake {
     type Err = Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        // The integer parser already validates the remaining bytes. Check the
+        // first byte separately because it accepts a leading plus sign.
+        if !value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
             return Err(Error::InvalidSnowflake);
         }
         Self::new(value.parse().map_err(|_| Error::InvalidSnowflake)?)

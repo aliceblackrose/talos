@@ -182,6 +182,29 @@ fn sign(keys: &KeyPair, timestamp: &str, body: &[u8]) -> String {
     })
 }
 
+#[test]
+#[ignore = "manual release benchmark"]
+fn perf_signed_interaction() {
+    use std::hint::black_box;
+
+    let (keys, verifier) = fixture();
+    let signature = sign(&keys, TIMESTAMP, AUTOCOMPLETE);
+    crate::benchmarks::measure("interaction/verify-nested-autocomplete", 64, || {
+        for _ in 0..64 {
+            black_box(
+                verify_at(
+                    &verifier,
+                    black_box(&signature),
+                    TIMESTAMP,
+                    black_box(AUTOCOMPLETE),
+                    NOW,
+                )
+                .unwrap(),
+            );
+        }
+    });
+}
+
 fn verify_at(
     verifier: &InteractionVerifier,
     signature: &str,

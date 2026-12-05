@@ -11,6 +11,7 @@ fn snowflakes_preserve_all_bits_and_use_decimal_wire_strings() {
         id
     );
     assert_eq!(Snowflake::new(1).unwrap().timestamp_ms(), 1_420_070_400_000);
+    assert_eq!(format!("{}1", "0".repeat(50)).parse(), Snowflake::new(1));
     assert_eq!(
         Snowflake::new((123 << 22) | 7).unwrap().timestamp_ms(),
         1_420_070_400_123
@@ -28,6 +29,8 @@ fn invalid_ids_are_rejected_at_construction_and_wire_boundaries() {
         " 1",
         "1 ",
         "1.0",
+        "1+2",
+        "1２",
         "18446744073709551616",
         "１２",
     ] {

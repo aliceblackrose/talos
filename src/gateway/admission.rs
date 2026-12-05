@@ -8,6 +8,7 @@ use crate::{GuildId, rest::SessionStartLimit};
 use super::GatewayError;
 
 const IDENTIFY_INTERVAL: Duration = Duration::from_secs(5);
+const IDLE_DISCOVERY_LIFETIME: Duration = Duration::from_secs(60);
 // Reserve through the write deadline even if the socket handoff is cancelled.
 const IDENTIFY_RESERVATION: Duration = IDENTIFY_INTERVAL.saturating_add(super::WRITE_TIMEOUT);
 
@@ -57,7 +58,9 @@ struct Window {
     shard_count: u32,
     max_concurrency: u32,
     remaining: u32,
-    reset: Instant,
+    discovery_started: Instant,
+    discovery_expires: Instant,
+    reset: Option<Instant>,
 }
 
 pub(super) struct Reservation {
@@ -70,15 +73,28 @@ impl IdentifyAdmission {
         &mut self,
         shard: Shard,
         limit: &SessionStartLimit,
+        discovery_started: Instant,
         now: Instant,
     ) -> Result<(), GatewayError> {
         if limit.total == 0 || limit.remaining > limit.total || limit.max_concurrency == 0 {
             return Err(GatewayError::InvalidDiscovery);
         }
-        let reset = now
-            .checked_add(Duration::from_millis(limit.reset_after))
-            .filter(|reset| *reset > now)
+        let (lifetime, active) = match limit.reset_after {
+            0 if limit.remaining == limit.total => (IDLE_DISCOVERY_LIFETIME, false),
+            0 => return Err(GatewayError::InvalidDiscovery),
+            milliseconds => (Duration::from_millis(milliseconds), true),
+        };
+        let expires = now
+            .checked_add(lifetime)
             .ok_or(GatewayError::InvalidDiscovery)?;
+        let reset = active.then_some(expires);
+        let discovery_expires = if active {
+            discovery_started
+                .checked_add(lifetime)
+                .ok_or(GatewayError::InvalidDiscovery)?
+        } else {
+            expires
+        };
         self.bucket_ready.retain(|_, ready| *ready > now);
         if let Some(window) = self.window.as_mut() {
             if window.shard_count != shard.total {
@@ -87,11 +103,28 @@ impl IdentifyAdmission {
             if window.max_concurrency != limit.max_concurrency && !self.bucket_ready.is_empty() {
                 return Err(GatewayError::InvalidDiscovery);
             }
-            if window.reset > now {
+            if discovery_started < window.discovery_started
+                || window
+                    .reset
+                    .is_some_and(|reset| discovery_started < reset && now >= reset)
+            {
+                return Err(GatewayError::IdentifyRequired);
+            }
+            if window.reset.is_none_or(|reset| now < reset) {
                 // A discovery response can arrive before Discord counts a
-                // locally reserved Identify. Never add that slot back.
+                // locally reserved Identify. An idle observation can also
+                // expire without any Discord quota reset taking place.
                 window.remaining = window.remaining.min(limit.remaining);
-                window.reset = window.reset.max(reset);
+                window.discovery_expires = match (window.reset, reset) {
+                    (Some(_), Some(_)) => window.discovery_expires.min(discovery_expires),
+                    (Some(_), None) => window.discovery_expires,
+                    _ => discovery_expires,
+                };
+                // Keep the first upper bound for this window. A later request
+                // can already see the next countdown within the gap between
+                // the actual reset and our upper bound.
+                window.reset = window.reset.or(reset);
+                window.discovery_started = discovery_started;
                 window.max_concurrency = limit.max_concurrency;
                 return Ok(());
             }
@@ -100,6 +133,8 @@ impl IdentifyAdmission {
             shard_count: shard.total,
             max_concurrency: limit.max_concurrency,
             remaining: limit.remaining,
+            discovery_started,
+            discovery_expires,
             reset,
         });
         Ok(())
@@ -111,16 +146,25 @@ impl IdentifyAdmission {
         now: Instant,
     ) -> Result<Reservation, GatewayError> {
         let window = self.window.as_mut().ok_or(GatewayError::IdentifyRequired)?;
-        if now >= window.reset {
+        if now >= window.reset.unwrap_or(window.discovery_expires) {
             return Err(GatewayError::IdentifyRequired);
         }
         if window.shard_count != shard.total {
             return Err(GatewayError::ShardCountConflict);
         }
         if window.remaining == 0 {
+            let reset = window.reset.ok_or(GatewayError::IdentifyRequired)?;
             return Err(GatewayError::SessionStartLimited {
-                retry_after: window.reset - now,
+                retry_after: reset - now,
             });
+        }
+        // A write that crosses the reset might consume the next window's quota.
+        if let Some(reset) = window.reset {
+            if window.discovery_expires.saturating_duration_since(now) <= super::WRITE_TIMEOUT {
+                return Err(GatewayError::SessionStartLimited {
+                    retry_after: reset - now,
+                });
+            }
         }
         let bucket = shard.index % window.max_concurrency;
         if let Some(ready) = self

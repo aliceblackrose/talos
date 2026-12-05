@@ -24,14 +24,23 @@ const PHASE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn main() -> Result<(), Box<dyn Error>> {
     let guild: GuildId = env::var("TALOS_TEST_GUILD_ID")?.parse()?;
+    let mut args = env::args_os().skip(1);
+    let compression = match (args.next(), args.next()) {
+        (None, None) => GatewayCompression::ZlibStream,
+        (Some(mode), None) if mode == "json" => GatewayCompression::None,
+        #[cfg(feature = "gateway-zstd")]
+        (Some(mode), None) if mode == "zstd" => GatewayCompression::ZstdStream,
+        _ => {
+            return Err(io::Error::other(
+                "usage: gateway_smoke [json|zstd (gateway-zstd feature)]",
+            )
+            .into());
+        }
+    };
     let application = Application::from_env()?;
     let rest = RestClient::new(&application, BotToken::from_env()?)?;
-    let mut gateway = Gateway::discover_with_compression(
-        &rest,
-        Intents::GUILDS,
-        Shard::new(0, 1)?,
-        GatewayCompression::ZlibStream,
-    )?;
+    let mut gateway =
+        Gateway::discover_with_compression(&rest, Intents::GUILDS, Shard::new(0, 1)?, compression)?;
     block_on(verify(&mut gateway, guild))?;
     println!("Verified Gateway READY and RESUMED.");
     Ok(())

@@ -16,6 +16,7 @@ fn rest() -> RestClient {
 }
 
 fn gateway(rest: &RestClient) -> Gateway<'_> {
+    let now = Instant::now();
     rest.identify_admission
         .lock()
         .unwrap()
@@ -27,7 +28,8 @@ fn gateway(rest: &RestClient) -> Gateway<'_> {
                 reset_after: 60_000,
                 max_concurrency: 1,
             },
-            Instant::now(),
+            now,
+            now,
         )
         .unwrap();
     Gateway {
@@ -169,7 +171,7 @@ fn identify_admission_separates_concurrency_buckets_and_preserves_spent_quota() 
         reset_after: 60_000,
         max_concurrency: 2,
     };
-    admission.observe(zero, &limit, now).unwrap();
+    admission.observe(zero, &limit, now, now).unwrap();
     let reservation = admission.reserve(zero, now).unwrap();
     assert!(admission.reserve(one, now).is_ok());
     assert!(matches!(
@@ -179,19 +181,115 @@ fn identify_admission_separates_concurrency_buckets_and_preserves_spent_quota() 
     admission.finish_write(reservation, now);
     let later = now + Duration::from_secs(5);
     assert!(admission.reserve(two, later).is_ok());
-    admission.observe(zero, &limit, later).unwrap();
+    admission.observe(zero, &limit, later, later).unwrap();
     assert!(matches!(
         admission.reserve(zero, later),
         Err(GatewayError::SessionStartLimited { .. })
     ));
     assert_eq!(
-        admission.observe(Shard::single(), &limit, later),
+        admission.observe(Shard::single(), &limit, later, later),
         Err(GatewayError::ShardCountConflict)
     );
     assert!(matches!(
         admission.reserve(zero, now + Duration::from_secs(70)),
         Err(GatewayError::IdentifyRequired)
     ));
+}
+
+#[test]
+fn identify_accepts_full_idle_quota_without_restoring_a_reserved_slot() {
+    let now = Instant::now();
+    let shard = Shard::single();
+    let mut admission = IdentifyAdmission::default();
+    let mut limit = SessionStartLimit {
+        total: 2,
+        remaining: 2,
+        reset_after: 0,
+        max_concurrency: 1,
+    };
+    admission.observe(shard, &limit, now, now).unwrap();
+    let slot = admission.reserve(shard, now).unwrap();
+    admission.finish_write(slot, now);
+
+    let later = now + Duration::from_secs(60);
+    assert_eq!(
+        admission.reserve(shard, later).err(),
+        Some(GatewayError::IdentifyRequired)
+    );
+    admission.observe(shard, &limit, later, later).unwrap();
+    admission.reserve(shard, later).unwrap();
+    assert_eq!(
+        admission.reserve(shard, later).err(),
+        Some(GatewayError::IdentifyRequired)
+    );
+
+    for invalid_remaining in [0, 1] {
+        limit.remaining = invalid_remaining;
+        assert_eq!(
+            admission.observe(shard, &limit, later, later),
+            Err(GatewayError::InvalidDiscovery)
+        );
+    }
+    limit.reset_after = 60_000;
+    admission.observe(shard, &limit, later, later).unwrap();
+    assert_eq!(
+        admission.reserve(shard, later).err(),
+        Some(GatewayError::SessionStartLimited {
+            retry_after: Duration::from_secs(60),
+        })
+    );
+}
+
+#[test]
+fn identify_replenishes_quota_only_from_discovery_started_after_the_reset() {
+    let now = Instant::now();
+    let shard = Shard::single();
+    let mut admission = IdentifyAdmission::default();
+    let limit = SessionStartLimit {
+        total: 1,
+        remaining: 1,
+        reset_after: 60_000,
+        max_concurrency: 1,
+    };
+    let received = now + Duration::from_secs(2);
+    admission.observe(shard, &limit, now, received).unwrap();
+    let boundary = now + Duration::from_secs(57);
+    assert_eq!(
+        admission.reserve(shard, boundary).err(),
+        Some(GatewayError::SessionStartLimited {
+            retry_after: Duration::from_secs(5),
+        })
+    );
+    admission.reserve(shard, received).unwrap();
+    let after_reset = received + Duration::from_secs(60);
+    let idle = SessionStartLimit {
+        reset_after: 0,
+        ..limit
+    };
+    let near_reset = after_reset - Duration::from_secs(1);
+    // A request within the network timing uncertainty can already see the
+    // next countdown. It neither restores the slot nor postpones rediscovery.
+    admission
+        .observe(shard, &limit, near_reset, near_reset)
+        .unwrap();
+    assert_eq!(
+        admission.reserve(shard, near_reset).err(),
+        Some(GatewayError::SessionStartLimited {
+            retry_after: Duration::from_secs(1),
+        })
+    );
+    assert_eq!(
+        admission.observe(shard, &idle, near_reset, after_reset),
+        Err(GatewayError::IdentifyRequired)
+    );
+    admission
+        .observe(shard, &idle, after_reset, after_reset)
+        .unwrap();
+    assert_eq!(
+        admission.observe(shard, &limit, now, after_reset),
+        Err(GatewayError::IdentifyRequired)
+    );
+    admission.reserve(shard, after_reset).unwrap();
 }
 
 #[test]

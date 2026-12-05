@@ -6,6 +6,13 @@ Discord signature, sends an ephemeral deferred callback, edits the original
 reply, and sends an ephemeral follow-up. Its loopback test uses synthetic
 signatures and stops at the webhook worker queue.
 
+Keep credentials in the environment's secret bindings or a private terminal.
+The bot token must belong to the supplied application. A 401 from the initial
+`GET /api/v10/applications/@me` means Discord rejected the authentication.
+Verify or replace the test application's token in the secret store before
+retrying. Application ID, public verification key, guild ID, and command ID
+identify resources. The bot token and OAuth client secret authenticate requests.
+
 ## Register the command
 
 Load `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` from your secret
@@ -37,10 +44,14 @@ header, body, and request time limits at the proxy. Use a single instance
 for this test. Delivery deduplication lives in the server process.
 
 Set the application's Interactions Endpoint URL in the Discord Developer
-Portal to the proxy's HTTPS `/interactions` URL. Discord validates it with
-a signed PING. Run `/talos-smoke` in the test guild and check that the
-original response is edited and a follow-up appears. Both messages are
-ephemeral. Record the results in the progress ledger.
+Portal to the proxy's public HTTPS `/interactions` URL. Use a proxy that
+Discord can reach without an interactive login. Saving the setting verifies
+Discord's signed PING and Talos's PONG. Send an unsigned POST to the same URL
+and confirm it returns HTTP 401. Run `/talos-smoke` in the test guild and
+confirm the ephemeral defer, the edited original, and the ephemeral follow-up.
+The worker logs a successful edit and follow-up without logging request bodies.
+After the check, stop the adapter and restore the previous endpoint setting
+if the test app was configured for another service.
 
 ## Verify Gateway Identify and Resume
 
@@ -53,12 +64,22 @@ Discord to confirm Resume over a second socket. It uses zlib-stream.
 cargo run --locked --features gateway --example gateway_smoke
 ```
 
+If the network uses a restricted HTTP CONNECT proxy, allow both the initial
+Gateway hostname and the regional resume hostname returned by Discord in READY.
+On success the example prints `Verified Gateway READY and RESUMED.`
+The other transport encodings use the same test-guild checks.
+
+```sh
+cargo run --locked --features gateway --example gateway_smoke -- json
+cargo run --locked --features gateway-zstd --example gateway_smoke -- zstd
+```
+
 ## Verify OAuth2 authorization and refresh
 
 Register `http://127.0.0.1:8788/callback` as an OAuth2 redirect URI for
 the test app. Load `DISCORD_APPLICATION_ID`. Set `DISCORD_CLIENT_SECRET`
-through the secret store for a confidential app. Discord supports a refresh
-without a client secret for apps configured as public clients.
+through the secret store for a confidential app. Use public-client mode only
+with a Discord application configured for it.
 
 ```sh
 cargo run --locked --features oauth2 --example oauth_smoke
@@ -67,8 +88,9 @@ cargo run --locked --features oauth2 --example oauth_smoke
 Run this command in a private terminal and open its authorization URL in a
 browser on the same machine. Approve the `identify` grant with a test
 account. The example checks the signed-in profile before and after refresh
-and prints the verification result. Keep the authorization URL and
-credentials out of shared terminal logs.
+and prints `Verified authorization, profile access, and token refresh.`
+Keep the authorization URL and credentials out of shared terminal logs.
+Record successful tests and any blockers in the [progress ledger](progress.md).
 
 ## Run the local example tests
 

@@ -151,6 +151,8 @@ impl CommandDispatcher {
 
     /// Verifies the request before invoking any handler. The HTTP adapter
     /// owns Discord's response deadline and delivery deduplication.
+    /// For handlers with side effects, use the verifier directly and claim
+    /// the verified interaction ID before invoking application logic.
     pub fn dispatch(
         &self,
         signature: &str,

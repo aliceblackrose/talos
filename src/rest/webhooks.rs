@@ -210,12 +210,12 @@ impl InteractionWebhooks {
         let status = u16::try_from(curl.response_code().map_err(transport_error)?)
             .map_err(|_| RestError::InvalidResponse)?;
         let now = Instant::now();
-        limits.observe(route, &headers, now);
         if status == 429 {
             return Err(limits
                 .observe_rejection(route, &headers, serde_json::from_slice(&response).ok(), now)
                 .into());
         }
+        limits.observe(route, &headers, now);
         if !(200..300).contains(&status) {
             let discord_code = serde_json::from_slice::<DiscordError>(&response)
                 .ok()

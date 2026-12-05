@@ -80,7 +80,8 @@ fn respond(
 
 Return callbacks as JSON with HTTP 200 within three seconds. Cap the body
 while reading it and use `InteractionError::http_status()` for verification
-failures. Deduplicate deliveries by interaction ID before applying side effects.
+failures. Verify deliveries before using their IDs for deduplication, and
+deduplicate before applying side effects.
 
 Use `CommandDispatcher` to verify and route requests in one call. Register
 handlers at startup with the IDs returned by Discord. Register autocomplete
@@ -107,8 +108,8 @@ opaque credential extracted from the verified request.
 After delivering the initial callback, start an `InteractionWebhooks` response
 session with `after_callback`. Finish a deferred original using
 `edit_original`, then call `create_followup` for additional messages. The
-session also supports reading, editing, and deleting original and follow-up
-messages. The credential expires within 15 minutes of the verified event.
+session also provides the read, edit, and delete endpoints for originals and
+follow-ups. The credential expires within 15 minutes of the verified event.
 This client uses the interaction credential and works without bot credentials.
 
 ### REST and Gateway
@@ -129,8 +130,8 @@ fn register_ping() -> Result<(), Box<dyn std::error::Error>> {
 Use `CommandScope::Guild(guild_id)` with `RestClient::create_command` to
 register a guild command. The same scope selects which commands to list,
 read, update, or delete. `ChatInputCommand::with_options` supports parameters,
-subcommands, choices, and autocomplete. Updating a command with an empty
-options list clears its previous options.
+subcommands, choices, and autocomplete. Updates verify the command type
+before sending a PATCH. An empty options list clears the previous options.
 
 Use `MessagePage` to list channel messages with a before, after, or around
 cursor. Text sends and edits disable mention parsing. A `MessageDraft` can
@@ -140,9 +141,9 @@ Use `AttachmentUpload` and `send_message_with_attachments` to upload file
 bytes, with or without accompanying text.
 
 Share a single `RestClient` for a bot token so its callers share observed
-rate limits. A rate-limited call returns its cooldown. After a timeout or
-transport failure on registration, check the authoritative command list
-before deciding whether to send another write.
+rate limits. A rate-limited call returns its cooldown. A timeout or transport
+failure can leave a write's outcome uncertain. Read the relevant Discord
+resource before deciding whether to send another write.
 
 With `gateway` enabled, call `Gateway::discover(&rest, intents)` during
 blocking setup, then drive `Gateway::run` from your async executor. The
@@ -152,7 +153,8 @@ future can service heartbeats. Inspect the returned outcome and use caller-owned
 backoff before invoking `run` again on a resumable session.
 For multiple shards, call `Gateway::discover_shard` with one `Shard` per
 index and the same `RestClient` for every shard. The client coordinates
-Discord's Identify quota and concurrency buckets. `run_with_resume` retries
+Discord's Identify quota and concurrency buckets. If simultaneous REST calls
+return `Busy`, retry discovery with caller-owned backoff. `run_with_resume` retries
 recoverable disconnects with bounded backoff. Rediscover the same shard when
 Discord requires a fresh Identify. Use `Gateway::discover_with_compression`
 with `GatewayCompression::ZlibStream` to opt into compressed inbound packets.
@@ -176,7 +178,8 @@ browser URL and a pending authorization to store in the initiating user's
 server-side session. On callback, remove that pending authorization from the
 session and pass the single `code`, `state`, and `iss` parameters to
 `OAuthClient::exchange`. Refresh responses contain replacement tokens.
-Keep them together in protected storage and serialize refreshes for each grant.
+Replace the previous token pair atomically in protected storage and
+serialize refreshes for each grant.
 An `identify` grant can read the current account with `OAuthClient::current_user`.
 
 ## Development
@@ -191,8 +194,10 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test --all-features --locked
 cargo test --no-default-features --locked
+cargo test --examples --all-features --locked
 cargo build --release --all-features --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+cargo package --all-features --locked
 ```
 
 The committed Cargo.lock is required by CI. Do not regenerate it during normal
@@ -204,7 +209,10 @@ cargo install cargo-deny --version 0.22.3 --locked
 cargo deny --all-features --locked check advisories licenses sources
 ```
 
-GitHub Actions runs the core checks on Linux, Windows, and macOS.
+GitHub Actions runs the core checks and individual feature builds on Linux,
+Windows, and macOS. See the [release checklist](docs/release-checklist.md) for
+the candidate gates and the [Discord smoke guide](docs/discord-smoke.md) for
+operator steps.
 
 ## License
 

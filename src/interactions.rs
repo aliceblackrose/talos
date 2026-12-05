@@ -1,6 +1,7 @@
 //! Verify Discord's signed HTTP requests and produce initial callbacks.
 
 use std::{
+    collections::HashSet,
     fmt,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -12,7 +13,10 @@ use serde_json::value::RawValue;
 use crate::{
     Application, ApplicationId, ChannelId, CommandId, GuildId, InteractionId, MessageId, Snowflake,
     UserId,
-    commands::{CommandChoice, CommandOptionKind, MAX_CHOICES, valid_context_name, valid_name},
+    commands::{
+        CommandChoice, CommandOptionKind, MAX_CHOICES, MAX_INTEGER, MAX_NUMBER, valid_context_name,
+        valid_name,
+    },
     credentials::decode_hex,
 };
 
@@ -297,6 +301,10 @@ impl WireInteraction<'_> {
                 if !valid_name(&command.name) {
                     return Err(InteractionError::InvalidPayload);
                 }
+                if command.target_id.is_some() {
+                    return Err(InteractionError::InvalidPayload);
+                }
+                validate_options(&command.options, None, self.kind == 4)?;
                 let command = ApplicationCommand {
                     interaction_id,
                     command_id: command.id,
@@ -352,6 +360,66 @@ impl WireInteraction<'_> {
             name: command.name,
             target,
         })
+    }
+}
+
+fn validate_options(
+    options: &[CommandOption],
+    parent: Option<u8>,
+    autocomplete: bool,
+) -> Result<(), InteractionError> {
+    if options.len() > MAX_CHOICES || (parent == Some(2) && options.len() != 1) {
+        return Err(InteractionError::InvalidPayload);
+    }
+    let mut names = HashSet::with_capacity(options.len());
+    for option in options {
+        if !valid_name(&option.name) || !names.insert(&option.name) {
+            return Err(InteractionError::InvalidPayload);
+        }
+        let branch = match (parent, option.kind) {
+            (None, 1 | 2) if options.len() == 1 => true,
+            (Some(2), 1) => true,
+            (None | Some(1), 3..=11) => false,
+            _ => return Err(InteractionError::InvalidPayload),
+        };
+        if branch {
+            if option.focused || option.value.is_some() {
+                return Err(InteractionError::InvalidPayload);
+            }
+            validate_options(&option.options, Some(option.kind), autocomplete)?;
+        } else {
+            let value = option
+                .value
+                .as_ref()
+                .ok_or(InteractionError::InvalidPayload)?;
+            if !option.options.is_empty()
+                || (option.focused && !(autocomplete && matches!(option.kind, 3 | 4 | 10)))
+                || !valid_option_value(option.kind, value)
+            {
+                return Err(InteractionError::InvalidPayload);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn valid_option_value(kind: u8, value: &serde_json::Value) -> bool {
+    match kind {
+        3 => value
+            .as_str()
+            .is_some_and(|text| text.chars().count() <= 6000),
+        4 => value
+            .as_i64()
+            .is_some_and(|value| (-MAX_INTEGER..=MAX_INTEGER).contains(&value)),
+        5 => value.is_boolean(),
+        10 => value
+            .as_f64()
+            .is_some_and(|value| (-MAX_NUMBER..=MAX_NUMBER).contains(&value)),
+        6..=9 | 11 => match value {
+            serde_json::Value::String(id) => id.parse::<Snowflake>().is_ok(),
+            _ => value.as_u64().is_some_and(|id| Snowflake::new(id).is_ok()),
+        },
+        _ => false,
     }
 }
 

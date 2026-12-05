@@ -319,7 +319,7 @@ impl OAuthClient {
         if !valid_credential(refresh_token) {
             return Err(OAuthError::InvalidCredentials);
         }
-        if !valid_scopes(granted_scopes) {
+        if granted_scopes.is_empty() || !valid_scopes(granted_scopes) {
             return Err(OAuthError::InvalidScopes);
         }
         self.request_tokens(
@@ -384,18 +384,11 @@ impl OAuthClient {
         {
             return Err(OAuthError::InvalidResponse);
         }
-        let mut scopes = Vec::with_capacity(requested.len());
-        for granted in tokens.scope.split_ascii_whitespace() {
-            let scope = requested
-                .iter()
-                .copied()
-                .find(|scope| scope.as_str() == granted)
-                .ok_or(OAuthError::InvalidResponse)?;
-            if scopes.contains(&scope) {
-                return Err(OAuthError::InvalidResponse);
-            }
-            scopes.push(scope);
-        }
+        let scopes = match tokens.scope {
+            Some(granted) => parse_granted_scopes(&granted, requested)?,
+            // OAuth2 omits scope when it matches the requested or refreshed grant.
+            None => requested.to_vec(),
+        };
         Ok(OAuthTokens {
             application_id: self.application_id,
             access: tokens.access_token,
@@ -413,7 +406,34 @@ struct TokenResponse {
     refresh_token: String,
     token_type: String,
     expires_in: u64,
-    scope: String,
+    #[serde(default, deserialize_with = "present_scope")]
+    scope: Option<String>,
+}
+
+fn present_scope<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+fn parse_granted_scopes(
+    granted: &str,
+    requested: &[OAuthScope],
+) -> Result<Vec<OAuthScope>, OAuthError> {
+    let mut scopes = Vec::with_capacity(requested.len());
+    for granted in granted.split_ascii_whitespace() {
+        let scope = requested
+            .iter()
+            .copied()
+            .find(|scope| scope.as_str() == granted)
+            .filter(|scope| !scopes.contains(scope))
+            .ok_or(OAuthError::InvalidResponse)?;
+        scopes.push(scope);
+    }
+    if scopes.is_empty() {
+        return Err(OAuthError::InvalidResponse);
+    }
+    Ok(scopes)
 }
 
 fn decode_response<T: serde::de::DeserializeOwned>(
@@ -459,7 +479,10 @@ fn validate_redirect(value: &str) -> Result<(), OAuthError> {
     if value.len() > 4096
         || value
             .bytes()
-            .any(|byte| byte.is_ascii_control() || byte == b' ')
+            .any(|byte| byte.is_ascii_control() || matches!(byte, b' ' | b'\\'))
+        || value.split_once("://").is_none_or(|(_, authority)| {
+            authority.is_empty() || authority.starts_with(['/', '?', '#'])
+        })
     {
         return Err(OAuthError::InvalidRedirect);
     }

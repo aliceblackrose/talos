@@ -27,6 +27,13 @@ fn context_menu_registration_omits_slash_fields_and_preserves_type_and_scope() {
             body: r#"{"id":"80","application_id":"42","guild_id":"10","name":"Inspect Message","type":3,"description":""}"#,
         },
         Reply {
+            request_line: "GET /api/v10/applications/42/guilds/10/commands/80 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"80","application_id":"42","guild_id":"10","name":"Inspect Message","type":3,"description":""}"#,
+        },
+        Reply {
             request_line: "PATCH /api/v10/applications/42/guilds/10/commands/80 HTTP/1.1",
             request_json: Some(json!({"name":"Read Message"})),
             status: "200 OK",
@@ -186,6 +193,13 @@ struct Reply {
 }
 
 fn fixture(replies: Vec<Reply>) -> (RestClient, JoinHandle<()>) {
+    fixture_with_response_length(replies, None)
+}
+
+fn fixture_with_response_length(
+    replies: Vec<Reply>,
+    first_body_length: Option<usize>,
+) -> (RestClient, JoinHandle<()>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let base = format!("http://{}/api/v10", listener.local_addr().unwrap());
     let client = RestClient::with_base(
@@ -195,7 +209,7 @@ fn fixture(replies: Vec<Reply>) -> (RestClient, JoinHandle<()>) {
     )
     .unwrap();
     let server = thread::spawn(move || {
-        for reply in replies {
+        for (index, reply) in replies.into_iter().enumerate() {
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(4)))
@@ -239,10 +253,15 @@ fn fixture(replies: Vec<Reply>) -> (RestClient, JoinHandle<()>) {
                     assert!(!uses_transfer_encoding);
                 }
             }
+            let body_length = if index == 0 {
+                first_body_length.unwrap_or(reply.body.len())
+            } else {
+                reply.body.len()
+            };
             write!(
                 stream,
                 "HTTP/1.1 {}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n{}\r\n{}",
-                reply.status, reply.body.len(), reply.headers, reply.body
+                reply.status, body_length, reply.headers, reply.body
             ).unwrap();
         }
     });
@@ -311,6 +330,13 @@ fn guild_commands_support_create_list_read_update_and_delete() {
             body: COMMAND,
         },
         Reply {
+            request_line: "GET /api/v10/applications/42/guilds/10/commands/80 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: COMMAND,
+        },
+        Reply {
             request_line: "PATCH /api/v10/applications/42/guilds/10/commands/80 HTTP/1.1",
             request_json: Some(
                 json!({"name":"lookup","description":"Look up a topic","options":[]}),
@@ -363,6 +389,13 @@ fn command_management_requires_the_expected_scope_id_and_delete_status() {
             body: r#"{"id":"80","guild_id":"10","application_id":"42","name":"find","type":1,"description":"Find"}"#,
         },
         Reply {
+            request_line: "GET /api/v10/applications/42/commands/80 HTTP/1.1",
+            request_json: None,
+            status: "200 OK",
+            headers: "",
+            body: r#"{"id":"80","application_id":"42","name":"find","type":1,"description":"Find"}"#,
+        },
+        Reply {
             request_line: "PATCH /api/v10/applications/42/commands/80 HTTP/1.1",
             request_json: Some(json!({"name":"find","description":"Find","options":[]})),
             status: "200 OK",
@@ -390,6 +423,29 @@ fn command_management_requires_the_expected_scope_id_and_delete_status() {
     assert_eq!(
         client.delete_command(CommandScope::Global, id),
         Err(RestError::InvalidResponse)
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn a_command_update_cannot_rename_a_command_of_another_type() {
+    use crate::commands::ContextCommandKind;
+
+    let (client, server) = fixture(vec![Reply {
+        request_line: "GET /api/v10/applications/42/commands/80 HTTP/1.1",
+        request_json: None,
+        status: "200 OK",
+        headers: "",
+        body: r#"{"id":"80","application_id":"42","name":"Inspect User","type":2,"description":""}"#,
+    }]);
+    let definition = ContextMenuCommand::new(ContextCommandKind::Message, "Read Message").unwrap();
+    assert_eq!(
+        client.update_context_command(
+            CommandScope::Global,
+            CommandId::new(80).unwrap(),
+            &definition
+        ),
+        Err(RestError::IdentityMismatch),
     );
     server.join().unwrap();
 }
@@ -636,6 +692,89 @@ fn resource_errors_and_redirects_do_not_include_discord_response_text() {
         client.user(UserId::new(12).unwrap()),
         Err(RestError::Http { status: 302, .. })
     ));
+    server.join().unwrap();
+}
+
+#[test]
+fn a_disconnected_post_reports_an_uncertain_outcome_and_is_not_replayed() {
+    let (client, server) = fixture_with_response_length(
+        vec![
+            Reply {
+                request_line: "POST /api/v10/channels/10/messages HTTP/1.1",
+                request_json: Some(json!({"content":"fixture","allowed_mentions":{"parse":[]}})),
+                status: "200 OK",
+                headers: "",
+                body: "",
+            },
+            Reply {
+                request_line: "GET /api/v10/channels/10/messages?limit=50 HTTP/1.1",
+                request_json: None,
+                status: "200 OK",
+                headers: "",
+                body: "[]",
+            },
+        ],
+        Some(256),
+    );
+    let channel = ChannelId::new(10).unwrap();
+    let message = MessageDraft::new("fixture").unwrap();
+    assert_eq!(
+        client.send_message(channel, &message),
+        Err(RestError::Transport)
+    );
+    assert!(
+        client
+            .messages(channel, MessagePage::default())
+            .unwrap()
+            .is_empty()
+    );
+    server.join().unwrap();
+}
+
+#[cfg(feature = "gateway")]
+#[test]
+fn gateway_discovery_distinguishes_idle_and_exhausted_quota_on_the_rest_path() {
+    use crate::gateway::{Gateway, GatewayError, Intents};
+
+    let application = || Reply {
+        request_line: "GET /api/v10/applications/@me HTTP/1.1",
+        request_json: None,
+        status: "200 OK",
+        headers: "",
+        body: r#"{"id":"42","name":"fixture"}"#,
+    };
+    let quota = |body| Reply {
+        request_line: "GET /api/v10/gateway/bot HTTP/1.1",
+        request_json: None,
+        status: "200 OK",
+        headers: "",
+        body,
+    };
+    let (client, server) = fixture(vec![
+        application(),
+        quota(
+            r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1,"remaining":1,"reset_after":0,"max_concurrency":1}}"#,
+        ),
+        application(),
+        quota(
+            r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1,"remaining":0,"reset_after":0,"max_concurrency":1}}"#,
+        ),
+        application(),
+        quota(
+            r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1,"remaining":0,"reset_after":10000,"max_concurrency":1}}"#,
+        ),
+    ]);
+    assert!(Gateway::discover(&client, Intents::NONE).is_ok());
+    assert_eq!(
+        Gateway::discover(&client, Intents::NONE).err(),
+        Some(GatewayError::InvalidDiscovery)
+    );
+    assert_eq!(
+        Gateway::discover(&client, Intents::NONE).err(),
+        Some(GatewayError::SessionStartLimited {
+            retry_after: Duration::from_secs(10),
+        })
+    );
     server.join().unwrap();
 }
 

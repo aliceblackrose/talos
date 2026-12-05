@@ -9,7 +9,7 @@ use super::*;
 
 const REDIRECT: &str = "https://example.invalid/discord?source=talos";
 const TOKEN: &str = r#"{"access_token":"fixture-access","refresh_token":"fixture-refresh","token_type":"Bearer","expires_in":3600,"scope":"identify"}"#;
-const REFRESHED: &str = r#"{"access_token":"fixture-rotated","refresh_token":"fixture-new-refresh","token_type":"Bearer","expires_in":3600,"scope":"identify"}"#;
+const REFRESHED: &str = r#"{"access_token":"fixture-rotated","refresh_token":"fixture-new-refresh","token_type":"Bearer","expires_in":3600}"#;
 
 fn application(id: u64) -> Application {
     Application::new(ApplicationId::new(id).unwrap())
@@ -137,6 +137,7 @@ fn confidential_code_exchange_checks_pkce_and_can_read_and_refresh_the_grant() {
         .unwrap();
     assert_eq!(replacement.expose_access_token(), "fixture-rotated");
     assert_eq!(replacement.expose_refresh_token(), "fixture-new-refresh");
+    assert_eq!(replacement.scopes(), &[OAuthScope::Identify]);
     assert!(!replacement.expires_in().is_zero());
     server.join().unwrap();
 }
@@ -195,6 +196,9 @@ fn rejects_callbacks_with_wrong_state_issuer_application_or_expiration() {
         "https://example.invalid/discord#fragment",
         "https://user@example.invalid/discord",
         "https://example.invalid/discord?%63ode=again",
+        "https:example.invalid/discord",
+        "https:///example.invalid/discord",
+        r"https://\example.invalid/discord",
     ] {
         assert!(matches!(
             client.authorize(redirect, &[OAuthScope::Identify], None),
@@ -209,6 +213,19 @@ fn rejects_callbacks_with_wrong_state_issuer_application_or_expiration() {
         ),
         Err(OAuthError::InvalidScopes)
     ));
+}
+
+#[test]
+fn rejects_malformed_and_unrequested_granted_scopes() {
+    let requested = [OAuthScope::Identify];
+    for granted in ["", " ", "identify identify", "identify guilds"] {
+        assert_eq!(
+            parse_granted_scopes(granted, &requested),
+            Err(OAuthError::InvalidResponse)
+        );
+    }
+    let null_scope = TOKEN.replace(r#""scope":"identify""#, r#""scope":null"#);
+    assert!(serde_json::from_str::<TokenResponse>(&null_scope).is_err());
 }
 
 #[test]

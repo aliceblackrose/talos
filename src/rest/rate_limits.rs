@@ -187,12 +187,7 @@ impl RateLimits {
         now: Instant,
     ) {
         let route = route.into();
-        let RateRoute(kind, _) = route;
-        if let Some(bucket) = header(headers, "x-ratelimit-bucket")
-            .filter(|bucket| !bucket.is_empty() && bucket.len() <= MAX_BUCKET_LENGTH)
-        {
-            self.buckets.insert(kind, bucket.into());
-        }
+        self.observe_bucket(route, headers);
         if header(headers, "x-ratelimit-remaining") == Some("0") {
             self.record(
                 route,
@@ -211,6 +206,7 @@ impl RateLimits {
         now: Instant,
     ) -> RestError {
         let route = route.into();
+        self.observe_bucket(route, headers);
         let header_scope = header(headers, "x-ratelimit-scope");
         let body = body.unwrap_or_default();
         let scope = if body.global
@@ -225,11 +221,21 @@ impl RateLimits {
         };
         let retry_after = retry_header(headers, "retry-after")
             .max(body.retry_after.and_then(seconds))
+            .or_else(|| retry_header(headers, "x-ratelimit-reset-after"))
             .unwrap_or(MISSING_RESET_DELAY);
         self.record(route, retry_after, scope, now);
         self.check(route, now)
             .err()
             .unwrap_or(RestError::RateLimited { scope, retry_after })
+    }
+
+    fn observe_bucket(&mut self, route: RateRoute, headers: &HeaderMap) {
+        let RateRoute(kind, _) = route;
+        if let Some(bucket) = header(headers, "x-ratelimit-bucket")
+            .filter(|bucket| !bucket.is_empty() && bucket.len() <= MAX_BUCKET_LENGTH)
+        {
+            self.buckets.insert(kind, bucket.into());
+        }
     }
 
     fn record(
@@ -299,6 +305,31 @@ fn seconds(seconds: f64) -> Option<Duration> {
 mod tests {
     use super::*;
     use crate::MessageId;
+
+    #[test]
+    fn a_rejection_uses_retry_after_even_if_the_bucket_omits_reset_timing() {
+        let mut limits = RateLimits::default();
+        let now = Instant::now();
+        let channel = ChannelId::new(42).unwrap();
+        let read = Route::Channel(channel);
+        let write = Route::CreateMessage(channel);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ratelimit-bucket", "same".parse().unwrap());
+        limits.observe(read, &headers, now);
+        headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
+        headers.insert("x-ratelimit-scope", "shared".parse().unwrap());
+        headers.insert("retry-after", "0.25".parse().unwrap());
+        let error = RestError::RateLimited {
+            scope: RateLimitScope::Shared,
+            retry_after: Duration::from_millis(250),
+        };
+        assert_eq!(limits.observe_rejection(write, &headers, None, now), error);
+        assert_eq!(limits.check(read, now), Err(error));
+        assert_eq!(
+            limits.check(write, now + Duration::from_millis(250)),
+            Ok(())
+        );
+    }
 
     #[test]
     fn shared_buckets_are_scoped_to_their_major_resource() {

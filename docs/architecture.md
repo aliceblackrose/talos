@@ -24,8 +24,9 @@
   modifying process-global variables or exposing inherited credentials.
 - Cargo.lock is committed and CI must not resolve replacement versions. The
   CI-only cargo-deny tool checks advisories, dependency licenses and sources.
-  MIT, Apache-2.0 and Unicode-3.0 form the initial proposed allowlist; Talos
-  remains unpublished without an assigned project license.
+  Talos is dual-licensed under MIT and Apache-2.0 and remains unpublished.
+  The dependency license policy allows MIT, Apache-2.0 and Unicode-3.0, with
+  version-specific BSD-3-Clause exceptions for the optional Zstd decoder.
 
 ## Transport slices
 
@@ -33,8 +34,10 @@
   timestamp and raw body, then bind the parsed interaction to the configured
   application. The verifier uses a five-minute clock window and a 1 MiB body
   cap. HTTP adapters own header extraction, read limits, the response deadline
-  and delivery deduplication. The dispatcher uses Discord command IDs after
-  verification. Initial callbacks support PONG, text replies with mentions
+  and delivery deduplication before side-effecting handlers. The dispatcher
+  routes verified command IDs after checking the supplied option tree and value
+  types. Callers validate their command-specific schema and authorization.
+  Initial callbacks support PONG, text replies with mentions
   disabled, and typed suggestions for a verified autocomplete focus. Message
   action rows support interactive buttons and string or entity selects.
   Commands and components can open text-input modals using Label components.
@@ -48,26 +51,31 @@
   the request path. The existing rate-limit coordinator keys these requests
   by interaction ID. Once the adapter delivers a deferred acknowledgement, the
   response session requires an explicit original-message edit before creating
-  a follow-up.
+  a follow-up. The client does not cache message data or supply local fallbacks
+  when Discord declines a read, edit, or delete.
 - REST uses `ureq` synchronously with the platform TLS trust store, fixed
   Discord v10 origin, disabled redirects, a 10-second deadline and an 8 MiB
   response cap. Resource reads check the returned IDs. Command requests support
   global and guild scopes, validate response identity and scope, and model
-  option trees and choices. POST can replace a command of the same name.
+  option trees and choices. Updates read the target before PATCH to verify its
+  type. POST can replace a command of the same name and type.
   Channel messages support cursor-based reads and text writes. The client
   disables mentions on writes and can opt in to Discord's send deduplication
   with a nonce.
   The client coordinates observed Discord bucket and global cooldowns
   with one request in flight. Overlapping calls receive `Busy` and callers
-  decide when to retry. Coordination is local to the client. Missing or invalid
-  reset timing on an exhausted bucket triggers a 60-second cooldown.
+  decide when to retry. Coordination is local to the client. HTTP 429 uses
+  Discord's retry timing when available. Without usable timing an exhausted
+  bucket gets a 60-second cooldown. Callers reconcile ambiguous writes with
+  authoritative state before considering another write.
 - Installation links use explicit Discord installation types and request only
   the scopes needed for the selected install. Global command contexts are
   validated before requests. The optional OAuth2 client generates S256 PKCE
   material and one-time state, validates issuer and application identity, and
   uses a bounded form-encoded token exchange over the REST TLS configuration.
   Pending state expires after ten minutes and belongs to the caller's
-  server-side session. Token and client-secret Debug output omits secrets.
+  server-side session. Callers serialize refreshes per grant and atomically
+  store replacement tokens. Token and client-secret Debug output omits secrets.
 - Gateway uses the existing REST identity and session discovery, native TLS,
   and Soketto WebSocket framing. It connects directly or over a configured
   HTTP CONNECT proxy, then validates the Discord host over TLS. Proxy bypass
@@ -76,8 +84,11 @@
   tracks the most recent delivered sequence. Connection setup, handshake,
   writes and heartbeat acknowledgements have deadlines. Shards sharing a
   REST client coordinate the Identify budget and concurrency buckets. READY
-  is checked against the configured shard. Resume retries are bounded and
-  fresh Identify requires discovery. Typed dispatches reuse REST types for
+  is checked against the configured shard. A full quota can arrive before its
+  countdown starts. That observation can expire locally, and rediscovery can
+  refresh it while preserving reserved slots. Replenishment requires discovery
+  that starts after Discord's observed reset period. Resume retries are bounded
+  and fresh Identify requires discovery. Typed dispatches reuse REST types for
   message, channel, member, and role data. Optional zlib-stream and
   zstd-stream compression keep one decoding context per socket and bound
   both inbound and decompressed message sizes.

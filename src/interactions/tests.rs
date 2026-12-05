@@ -126,6 +126,51 @@ fn fixture() -> (KeyPair, InteractionVerifier) {
     (keys, InteractionVerifier::new(&app).unwrap())
 }
 
+#[test]
+fn verifies_nested_options_and_rejects_malformed_signed_invocations() {
+    let (keys, verifier) = fixture();
+    let verify = |options| {
+        let body = serde_json::to_vec(&json!({
+            "type": 2, "id": "20", "application_id": "42",
+            "data": {"type": 1, "id": "21", "name": "show", "options": options}
+        }))
+        .unwrap();
+        verify_at(
+            &verifier,
+            &sign(&keys, TIMESTAMP, &body),
+            TIMESTAMP,
+            &body,
+            NOW,
+        )
+    };
+    let Interaction::Command(command) = verify(json!([
+        {"type": 2, "name": "group", "options": [
+            {"type": 1, "name": "member", "options": [
+                {"type": 6, "name": "user", "value": "18446744073709551615"},
+                {"type": 4, "name": "limit", "value": 3}
+            ]}
+        ]}
+    ]))
+    .unwrap() else {
+        panic!("expected a slash command");
+    };
+    assert_eq!(
+        command.options[0].options[0].options[0].value,
+        Some(json!("18446744073709551615"))
+    );
+    for options in [
+        json!([{"type": 2, "name": "group", "options": []}]),
+        json!([{"type": 1, "name": "branch", "value": "not a parameter"}]),
+        json!([{"type": 5, "name": "flag", "value": "true"}]),
+        json!([{"type": 4, "name": "count", "value": 9_007_199_254_740_992_i64}]),
+        json!([{"type": 6, "name": "user", "value": "0"}]),
+        json!([{"type": 3, "name": "query", "value": "q", "focused": true}]),
+        json!([{"type": 3, "name": "q", "value": "one"}, {"type": 3, "name": "q", "value": "two"}]),
+    ] {
+        assert_eq!(verify(options), Err(InteractionError::InvalidPayload));
+    }
+}
+
 fn sign(keys: &KeyPair, timestamp: &str, body: &[u8]) -> String {
     let mut input = timestamp.as_bytes().to_vec();
     input.extend_from_slice(body);

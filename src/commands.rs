@@ -6,8 +6,8 @@ use serde::{Serialize, Serializer};
 use serde_json::Number;
 
 pub(crate) const MAX_CHOICES: usize = 25;
-const MAX_INTEGER: i64 = (1_i64 << 53) - 1;
-const MAX_NUMBER: f64 = (1_u64 << 53) as f64;
+pub(crate) const MAX_INTEGER: i64 = (1_i64 << 53) - 1;
+pub(crate) const MAX_NUMBER: f64 = (1_u64 << 53) as f64;
 
 /// Selects a user or message in Discord's context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,5 +135,16 @@ impl CommandChoice {
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
-    (1..=32).contains(&name.chars().count()) && !name.chars().any(char::is_whitespace)
+    (1..=32).contains(&name.chars().count())
+        && name.chars().all(|character| {
+            if character.is_ascii() {
+                character.is_ascii_lowercase()
+                    || character.is_ascii_digit()
+                    || matches!(character, '-' | '_')
+            } else {
+                !character.is_whitespace()
+                    && !character.is_control()
+                    && character.to_lowercase().eq(std::iter::once(character))
+            }
+        })
 }

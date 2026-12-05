@@ -122,6 +122,8 @@ impl std::error::Error for RestError {}
 /// Each call runs synchronously with a 10-second HTTP deadline. Calls that
 /// overlap on the same client receive [RestError::Busy]. Talos returns active
 /// rate limits to callers and does not automatically retry calls.
+/// A timeout, transport error, or malformed response after a write can leave
+/// its outcome uncertain. Read authoritative state before retrying a write.
 pub struct RestClient {
     application_id: ApplicationId,
     authorization: HeaderValue,
@@ -264,7 +266,6 @@ impl RestClient {
         .map_err(request_error)?;
 
         let status = response.status();
-        limits.observe(route, response.headers(), Instant::now());
         if status.as_u16() == 429 {
             let details = decode_body(response.body_mut()).ok();
             return Err(limits.observe_rejection(
@@ -274,6 +275,7 @@ impl RestClient {
                 Instant::now(),
             ));
         }
+        limits.observe(route, response.headers(), Instant::now());
         if !status.is_success() {
             let discord_code = decode_body::<DiscordError>(response.body_mut())
                 .ok()

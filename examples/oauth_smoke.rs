@@ -41,8 +41,8 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .find_map(|(key, value)| (key == "state").then_some(value))
         .ok_or_else(|| io::Error::other("authorization URL is missing its state"))?;
     eprintln!("Open this URL in a browser on the same machine.\n{authorize}");
-    let callback = receive_callback(&server, &expected_state)?;
-    let original = client.exchange(pending, &callback.code, &expected_state, &callback.issuer)?;
+    let (code, issuer) = receive_callback(&server, &expected_state)?;
+    let original = client.exchange(pending, &code, &expected_state, &issuer)?;
     let original_user = client.current_user(&original)?;
     let refreshed = client.refresh(&original)?;
     let refreshed_user = client.current_user(&refreshed)?;
@@ -53,12 +53,12 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     Ok(())
 }
 
-struct Callback {
-    code: String,
-    issuer: String,
+enum Callback {
+    Grant { code: String, issuer: String },
+    Denied,
 }
 
-fn receive_callback(server: &Server, expected_state: &str) -> io::Result<Callback> {
+fn receive_callback(server: &Server, expected_state: &str) -> io::Result<(String, String)> {
     let deadline = Instant::now() + CALLBACK_TIMEOUT;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -84,7 +84,13 @@ fn receive_callback(server: &Server, expected_state: &str) -> io::Result<Callbac
                     .with_header(cache_control)
                     .with_header(referrer_policy),
                 )?;
-                return Ok(callback);
+                return match callback {
+                    Callback::Grant { code, issuer } => Ok((code, issuer)),
+                    Callback::Denied => Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Discord did not grant OAuth authorization",
+                    )),
+                };
             }
         }
         request.respond(Response::empty(400))?;
@@ -96,13 +102,13 @@ fn parse_callback(target: &str, expected_state: &str) -> Option<Callback> {
     if path != CALLBACK_PATH || query.len() > 8192 {
         return None;
     }
-    let (mut code, mut state, mut issuer) = (None, None, None);
+    let (mut code, mut state, mut issuer, mut error) = (None, None, None, None);
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         let field = match key.as_ref() {
             "code" => &mut code,
             "state" => &mut state,
             "iss" => &mut issuer,
-            "error" => return None,
+            "error" => &mut error,
             _ => continue,
         };
         if field.replace(value.into_owned()).is_some() {
@@ -112,10 +118,14 @@ fn parse_callback(target: &str, expected_state: &str) -> Option<Callback> {
     if state.as_deref() != Some(expected_state) {
         return None;
     }
-    Some(Callback {
-        code: code?,
-        issuer: issuer?,
-    })
+    let issuer = issuer?;
+    match (code, error) {
+        (Some(code), None) => Some(Callback::Grant { code, issuer }),
+        (None, Some(error)) if !error.is_empty() && issuer == "https://discord.com" => {
+            Some(Callback::Denied)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -125,15 +135,33 @@ mod tests {
     #[test]
     fn requires_the_expected_state_and_unique_callback_fields() {
         let valid = "/callback?code=fixture-code&state=fixture-state&iss=https%3A%2F%2Fdiscord.com";
-        let callback = parse_callback(valid, "fixture-state").unwrap();
-        assert_eq!(callback.code, "fixture-code");
-        assert_eq!(callback.issuer, "https://discord.com");
+        assert!(matches!(parse_callback(valid, "fixture-state"),
+            Some(Callback::Grant { code, issuer }) if code == "fixture-code" && issuer == "https://discord.com"
+        ));
         assert!(parse_callback(valid, "other-state").is_none());
         assert!(parse_callback(&format!("{valid}&code=duplicate"), "fixture-state").is_none());
         assert!(parse_callback(&format!("{valid}&error=access_denied"), "fixture-state").is_none());
         assert!(
             parse_callback(
                 "/callback?code=fixture-code&state=fixture-state",
+                "fixture-state"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn stops_on_denial_from_the_expected_authorization_session() {
+        let denied =
+            "/callback?state=fixture-state&iss=https%3A%2F%2Fdiscord.com&error=access_denied";
+        assert!(matches!(
+            parse_callback(denied, "fixture-state"),
+            Some(Callback::Denied)
+        ));
+        assert!(parse_callback(denied, "wrong-state").is_none());
+        assert!(
+            parse_callback(
+                &denied.replace("discord.com", "example.invalid"),
                 "fixture-state"
             )
             .is_none()

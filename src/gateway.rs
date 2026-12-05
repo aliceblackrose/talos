@@ -288,6 +288,7 @@ impl<'a> Gateway<'a> {
         compression: GatewayCompression,
     ) -> Result<Self, GatewayError> {
         rest.current_application()?;
+        let discovery_started = Instant::now();
         let info = rest.gateway_bot()?;
         let limit = info.session_start_limit;
         if info.shards == 0
@@ -302,16 +303,16 @@ impl<'a> Gateway<'a> {
                 recommended_shards: info.shards,
             });
         }
+        let host = GatewayHost::parse(&info.url)?;
+        rest.identify_admission
+            .lock()
+            .map_err(|_| GatewayError::IdentifyStateUnavailable)?
+            .observe(shard, &limit, discovery_started, Instant::now())?;
         if limit.remaining == 0 {
             return Err(GatewayError::SessionStartLimited {
                 retry_after: Duration::from_millis(limit.reset_after),
             });
         }
-        let host = GatewayHost::parse(&info.url)?;
-        rest.identify_admission
-            .lock()
-            .map_err(|_| GatewayError::IdentifyStateUnavailable)?
-            .observe(shard, &limit, Instant::now())?;
         Ok(Self {
             rest,
             intents,

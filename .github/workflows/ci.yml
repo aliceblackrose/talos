@@ -49,10 +49,20 @@ jobs:
         run: cargo test --examples --all-features --locked
       - name: Default feature tests
         run: cargo test --no-default-features --locked
+      - name: Isolated feature configurations
+        shell: bash
+        run: |
+          cargo check --no-default-features --locked
+          for feature in interactions interaction-webhooks rest oauth2 gateway gateway-zstd; do
+            cargo check --no-default-features --features "$feature" --locked
+          done
       - name: Release build
         run: cargo build --release --all-features --locked
       - name: Documentation
         run: cargo doc --no-deps --all-features --locked
+      - name: Verify crate package
+        if: matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable'
+        run: cargo package --all-features --locked
 
   dependencies:
     runs-on: ubuntu-latest

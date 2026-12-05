@@ -100,7 +100,8 @@ impl RestClient {
 
     /// Replaces a chat input command's name, description and options.
     ///
-    /// A definition with no options clears the previous options.
+    /// Reads the target first to verify its type. A definition with no options
+    /// clears the previous options.
     pub fn update_command(
         &self,
         scope: CommandScope,
@@ -151,6 +152,7 @@ impl RestClient {
     }
 
     /// Replaces the context-menu command's name and explicitly supplied availability.
+    /// Reads the target first to verify its type.
     pub fn update_context_command(
         &self,
         scope: CommandScope,
@@ -198,6 +200,9 @@ impl RestClient {
     ) -> Result<Command, RestError> {
         if matches!(scope, CommandScope::Guild(_)) && *availability != Availability::default() {
             return Err(RestError::InvalidCommand);
+        }
+        if let CommandOperation::Update(id) = operation {
+            check_identity(self.command(scope, id)?.kind == kind)?;
         }
         let command: Command = self.execute(
             self.command_route(scope, operation),

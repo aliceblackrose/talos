@@ -118,22 +118,27 @@ Clippy, rustdoc, and cargo-deny advisories, licenses, and sources passed.
 
 The [CI run for `4b1b1e7`](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
 passed all six jobs, including dependency policy, Linux core and voice MSRV
-jobs, and all-feature Windows and macOS tests. The subsequent local REST
-changes still need their own hosted CI run.
+jobs, and all-feature Windows and macOS tests. All six [candidate CI jobs](https://github.com/aliceblackrose/talos/actions/runs/47761904584)
+also passed for the REST changes at `099d8cd`.
 
 Discord accepted the configured bot token at `GET /applications/@me`.
-The ID and verification key matched the configured application. The release
-build of `discord_smoke register` stopped while listing the configured guild's
-commands with HTTP 403, Discord code 50001 (Missing Access). No command was
-created. The zlib `gateway_smoke` received authenticated READY, but its guild
-list omitted the configured test guild, so the example stopped before Resume.
-A direct lookup of the configured guild returned HTTP 404.
+The ID and verification key matched the configured application. The first
+`discord_smoke register` run returned HTTP 403 (50001, Missing Access) and
+the first Gateway READY omitted the configured guild. After the test-guild
+setup was updated, `discord_smoke register` returned the guild command ID.
+The zlib `gateway_smoke` authenticated, found the guild in READY, and attempted
+Resume. HTTP CONNECT to `gateway-us-east1-c.discord.gg:443` returned 403.
 
-The application lookup reported no interactions endpoint. Live signed PING,
+The configured guild has a dedicated voice channel named `test`. Running
+`voice_smoke` with that channel's ID reached Discord's assigned media host.
+The proxy rejected CONNECT to two assigned Dallas media hosts on port 2096
+with 403. UDP negotiation and DAVE audio remain unverified on Discord.
+
+The local adapter started with the registered command ID and rejected an
+unsigned POST with HTTP 401. The application lookup reported no interactions endpoint. Live signed PING,
 command delivery, deferred edit, and follow-up require a Discord-reachable
 HTTPS route and command invocation in the dedicated guild. OAuth still needs
-a registered loopback redirect and test-account consent. The voice smoke
-check also needs a configured dedicated voice channel.
+a registered loopback redirect and test-account consent.
 
 The REST candidate passed the Linux commands in **Candidate gates** above on
 Rust 1.100.1, with the isolated feature loop extended to include `voice`.

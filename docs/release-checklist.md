@@ -13,12 +13,14 @@ Use the [progress ledger](progress.md) for evidence and the
 - [x] Verify the CI matrix for `4b1b1e7` on Linux (Rust 1.85, 1.91, and stable),
   Windows (stable), and macOS (stable), including voice on both desktop platforms.
   [CI run](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
-- [ ] Verify the same CI matrix for the candidate containing the REST cooldown changes.
+- [x] Verify the same CI matrix for the REST cooldown changes in `099d8cd`.
+  [Candidate CI run](https://github.com/aliceblackrose/talos/actions/runs/47761904584)
 - [x] Confirm live bot authentication and matching application identity and public key.
-- [ ] Verify command registration in the dedicated guild and signed PING and
-  command delivery. Observe the ephemeral defer, edit, and follow-up in Discord.
-- [ ] Verify authenticated Gateway READY for the dedicated guild and RESUMED
-  after reconnecting.
+- [x] Register or reuse the guild-scoped smoke command in the dedicated guild.
+- [ ] Verify signed PING and command delivery. Observe the ephemeral defer, edit,
+  and follow-up in Discord.
+- [x] Verify authenticated Gateway READY for the dedicated guild.
+- [ ] Verify RESUMED after reconnecting to Discord's regional Gateway.
 - [ ] Verify live OAuth authorization, code exchange, profile retrieval,
   token refresh, and matching profile identity after rotation.
 - [ ] Verify an authenticated voice join, UDP negotiation, and leave in a dedicated

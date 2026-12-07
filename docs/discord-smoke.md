@@ -53,6 +53,37 @@ The worker logs a successful edit and follow-up without logging request bodies.
 After the check, stop the adapter and restore the previous endpoint setting
 if the test app was configured for another service.
 
+### Set up the public endpoint
+
+For a short test without a public host, run `discord_smoke serve` on your
+own computer. In a second terminal, start a trusted HTTPS tunnel that
+forwards to `127.0.0.1:8787`. For example, with an installed, authenticated
+ngrok client, run `ngrok http --inspect=false 127.0.0.1:8787`. Copy the
+forwarding URL that starts with `https://` and append `/interactions`.
+The tunnel terminates TLS and handles signed bodies containing short-lived
+interaction tokens. Use the dedicated test app, keep request recording off,
+and close the tunnel after testing.
+
+For a persistent endpoint on a host you control, point a DNS name at the host, enable HTTPS with a
+publicly trusted certificate, and start the adapter on that same host using
+the `serve` command above. Configure the existing HTTPS server to forward
+`POST /interactions` to `http://127.0.0.1:8787/interactions`. Keep the
+adapter bound to loopback. From another machine, send an unsigned request
+to your actual public address and check for the adapter's 401 response.
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -H 'Content-Type: application/json' -d '{}' https://YOUR-HOST/interactions
+```
+
+Open the test app under **Applications → General Information** in the
+[Discord Developer Portal](https://discord.com/developers/applications).
+Enter your public HTTPS URL in **Interactions Endpoint URL** and save while
+the adapter is running. Discord sends a signed PING before accepting it.
+In a text channel in the test guild, invoke `/talos-smoke` and verify the
+private edited response and follow-up. An owner-only Cloud preview requires
+interactive authentication and cannot receive Discord's callbacks.
+
 ## Verify Gateway Identify and Resume
 
 Use the same application ID, bot token, and `TALOS_TEST_GUILD_ID` from
@@ -76,8 +107,9 @@ cargo run --locked --features gateway-zstd --example gateway_smoke -- zstd
 
 ## Verify OAuth2 authorization and refresh
 
-Register `http://127.0.0.1:8788/callback` as an OAuth2 redirect URI for
-the test app. Load `DISCORD_APPLICATION_ID`. Set `DISCORD_CLIENT_SECRET`
+In the Developer Portal, open the test app and choose **OAuth2 → Redirects
+→ Add Redirect**. Enter `http://127.0.0.1:8788/callback` exactly and save.
+Run the example on the computer where you will approve consent in the browser. Load `DISCORD_APPLICATION_ID`. Set `DISCORD_CLIENT_SECRET`
 through the secret store for a confidential app. Use public-client mode only
 with a Discord application configured for it.
 

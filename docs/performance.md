@@ -30,6 +30,43 @@ and alternate runs on an otherwise quiet host for comparisons.
 The benchmarks measure local library work. Discord request latency, OAuth
 browser flows, and voice media are outside this measurement.
 
+## Comparison with `4b1b1e7`
+
+The baseline and `893c500` used Rust 1.100.1, the locked dependencies, and
+all features on Linux x86-64. Both executables used the same benchmark
+fixtures, including the Zstandard cases added to the baseline harness.
+Five pairs ran in alternating order on the same pinned AMD EPYC 9V74
+virtual CPU. The table reports the median of each build's five process
+medians. The ratio is baseline time divided by candidate time.
+
+| Workload | Baseline | Candidate | Throughput ratio |
+| --- | ---: | ---: | ---: |
+| REST, zero cooldowns | 138.41 ns | 70.51 ns | 1.96× |
+| REST, 64 cooldowns | 240.04 ns | 175.32 ns | 1.37× |
+| REST, 1,024 cooldowns | 239.87 ns | 176.83 ns | 1.36× |
+| REST, short cooldown churn | 544.08 ns | 383.12 ns | 1.42× |
+| Gateway `MESSAGE_CREATE`, JSON | 1.221 µs | 1.201 µs | 1.02× |
+| Gateway `MESSAGE_CREATE`, zlib whole | 3.546 µs | 3.505 µs | 1.01× |
+| Gateway `MESSAGE_CREATE`, zlib split | 3.603 µs | 3.469 µs | 1.04× |
+| Gateway `MESSAGE_CREATE`, Zstandard | 1.463 µs | 1.343 µs | 1.09× |
+| Gateway `GUILD_CREATE`, JSON | 110.46 µs | 110.25 µs | 1.00× |
+| Gateway `GUILD_CREATE`, zlib whole | 114.86 µs | 117.62 µs | 0.98× |
+| Gateway `GUILD_CREATE`, zlib split | 116.94 µs | 120.29 µs | 0.97× |
+| Gateway `GUILD_CREATE`, Zstandard | 118.53 µs | 115.26 µs | 1.03× |
+| Snowflake parse | 19.32 ns | 19.96 ns | 0.97× |
+| Snowflake from JSON | 28.45 ns | 29.76 ns | 0.96× |
+| Signed autocomplete verification | 54.18 µs | 54.66 µs | 0.99× |
+
+REST reuses validated header names and looks up each cooldown once when
+inserting or updating it. The Gateway reuses decompression buffers and
+accumulates partial zlib packets in the WebSocket receive buffer. Its
+regression tests exercise the 8 MiB payload limit and verify that a
+smaller payload can reuse the same buffer afterward.
+
+The two large zlib workloads had 2–3% slower medians, with overlapping
+run ranges. Both builds used about 31 MiB peak process RSS and seven CPU
+seconds per run, including fixture setup and the fixed-duration samples.
+
 ## Comparison with `0f4f314`
 
 Both builds used Rust 1.85.0 with the locked dependencies and all features on

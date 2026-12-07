@@ -12,8 +12,8 @@ loaded credentials.
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream and optional zstd-stream compression, and typed message, channel, member, and role events. |
 | Voice | Guild voice join, move, and leave, Voice Gateway v8 Resume, UDP discovery, and sending and receiving DAVE-encrypted Opus. |
-| Verification | Loopback suites cover application workflows, Gateway reconnects, and voice negotiation and media. GitHub Actions passed on Linux, Windows, and macOS for the December 5 baseline. |
-| Remaining | Authenticated Discord interaction, Gateway, OAuth2, and voice checks, plus CI for subsequent changes. |
+| Verification | Loopback suites cover application workflows, Gateway reconnects, and voice negotiation and media. The release candidate passed CI on Linux, Windows, and macOS. |
+| Remaining | Authenticated Discord interaction, Gateway, OAuth2, and voice checks. |
 
 See the [application feature checklist](docs/progress.md#application-feature-checklist),
 [release checklist](docs/release-checklist.md), and

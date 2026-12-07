@@ -14,7 +14,10 @@ Use the [progress ledger](progress.md) for evidence and the
   interactions, Rust 1.91 with voice, and stable with all features), Windows
   (stable), and macOS (stable).
   [GitHub Actions run 47521938843](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
-- [ ] Verify the same CI matrix for the next release candidate revision.
+- [x] Verify the same CI matrix for release candidate `893c500`.
+  [GitHub Actions run 47759592328](https://github.com/aliceblackrose/talos/actions/runs/47759592328)
+- [x] Verify live public Gateway HELLO in JSON, zlib-stream, and Zstandard.
+  [Gateway smoke guide](discord-smoke.md#verify-gateway-identify-and-resume)
 - [ ] Verify command registration in the dedicated guild and signed PING and
   command delivery. Observe the ephemeral defer, edit, and follow-up in Discord.
 - [ ] Verify authenticated Gateway READY for the dedicated guild and RESUMED

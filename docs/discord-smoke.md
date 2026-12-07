@@ -13,6 +13,17 @@ Verify or replace the test application's token in the secret store before
 retrying. Application ID, public verification key, guild ID, and command ID
 identify resources. The bot token and OAuth client secret authenticate requests.
 
+In a private Bash terminal, load the bot token with a hidden prompt if
+you use a local shell for the smoke tests. Run the tests in that terminal.
+
+```sh
+IFS= read -r -s -p 'Discord test bot token: ' DISCORD_BOT_TOKEN
+printf '\n'
+export DISCORD_BOT_TOKEN
+```
+
+Run `unset DISCORD_BOT_TOKEN` after the test session.
+
 ## Register the command
 
 Load `DISCORD_APPLICATION_ID` and `DISCORD_BOT_TOKEN` from your secret

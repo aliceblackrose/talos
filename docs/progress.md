@@ -51,7 +51,7 @@ verification.
 
 Protocol sources are linked in the [architecture guide](architecture.md).
 
-## Candidate gates
+## December 4 candidate gates
 
 The Linux review passed locked fetch, formatting, and all-feature Clippy.
 All-feature tests passed on Rust 1.85.0 and stable 1.100.1 (69 tests).
@@ -143,7 +143,49 @@ Windows and macOS passed the stable all-feature suites, including voice.
 The dependency policy and stable Linux package jobs also passed.
 [GitHub Actions run 47521938843](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
 
+Release candidate `893c500` passed the same five platform and toolchain jobs,
+including Windows and macOS release builds, and the dependency policy job.
+[GitHub Actions run 47759592328](https://github.com/aliceblackrose/talos/actions/runs/47759592328)
+
 Discord returned HTTP 200 for public Gateway discovery and HTTP 401 on
 both `/api/v10/applications/@me` and `/api/v10/users/@me` with the
-configured test bot token. The Cloud environment had no OAuth client
-secret, configured voice channel, or public HTTPS interactions endpoint.
+configured test bot token. Talos's Gateway smoke example received the same
+401 during REST discovery. The Cloud environment had no OAuth client secret,
+configured voice channel, or public HTTPS interactions endpoint.
+
+The library decoded live Gateway HELLO over TLS in JSON, zlib-stream, and
+Zstandard modes. Discord's public OAuth discovery document confirmed S256
+PKCE and the issuer parameter. These checks used public endpoints.
+[Discord smoke guide](discord-smoke.md)
+
+Local Linux verification passed 79 all-feature tests, nine core-only tests,
+and three example tests on Rust 1.100.1. Rust 1.85.0 passed 22 tests with
+interactions. Rust 1.91.0 passed 57 tests with voice on
+`x86_64-unknown-linux-musl` and linked the voice smoke example with
+`rust-lld` with the C and C++ tool paths disabled.
+
+The verified Linux package contained both licenses, all four smoke examples,
+and a byte-identical lockfile. The archive review found no bound Discord
+values or generated build files.
+[Performance comparison](performance.md#comparison-with-4b1b1e7)
+
+```sh
+cargo fetch --locked
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked
+cargo test --no-default-features --locked
+cargo test --examples --all-features --locked
+for feature in interactions interaction-webhooks rest oauth2 gateway gateway-zstd voice; do
+    cargo check --no-default-features --features "$feature" --locked
+done
+cargo build --release --all-features --locked
+RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features --locked
+cargo deny --all-features --locked check advisories licenses sources
+cargo package --all-features --locked --allow-dirty
+cargo +1.85.0 test --features interactions --locked
+cargo +1.85.0 clippy --all-targets --features interactions --locked -- -D warnings
+RUSTFLAGS='-C linker=rust-lld -C link-self-contained=yes' \
+    cargo +1.91.0 test --target x86_64-unknown-linux-musl --features voice --locked
+cargo test --locked --features gateway-zstd --lib live_gateway_hello -- --ignored --nocapture
+```

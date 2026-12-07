@@ -67,7 +67,7 @@ build, rustdoc, and package verification. Match the run's head SHA to the
 candidate revision before using it as release evidence.
 [Candidate CI](https://github.com/aliceblackrose/talos/actions/workflows/ci.yml?query=branch%3Afeat%2Ftalos-v0.1.0-rc)
 
-## Live verification
+## Live verification · December 4, 2026
 
 - [ ] Accepted test-app credentials. The Cloud bindings supplied application
   ID, public key, bot token, and guild ID. Discord returned HTTP 401 to both
@@ -112,4 +112,49 @@ Clippy, rustdoc, and cargo-deny advisories, licenses, and sources passed.
 - [ ] Verify against an authenticated Discord voice channel. The environment's
   bot token failed the earlier authenticated Discord requests and no test
   voice channel was configured. See the [voice smoke guide](voice.md).
-- [ ] Run the voice tests on Windows and macOS.
+- [x] The Windows and macOS all-feature jobs passed at `4b1b1e7`.
+
+## Candidate review · December 7, 2026
+
+The [CI run for `4b1b1e7`](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
+passed all six jobs, including dependency policy, Linux core and voice MSRV
+jobs, and all-feature Windows and macOS tests. All six [candidate CI jobs](https://github.com/aliceblackrose/talos/actions/runs/47761904584)
+also passed for the REST changes at `099d8cd`.
+
+Discord accepted the configured bot token at `GET /applications/@me`.
+The ID and verification key matched the configured application. The first
+`discord_smoke register` run returned HTTP 403 (50001, Missing Access) and
+the first Gateway READY omitted the configured guild. After the test-guild
+setup was updated, `discord_smoke register` returned the guild command ID.
+The zlib `gateway_smoke` authenticated, found the guild in READY, and attempted
+Resume. HTTP CONNECT to `gateway-us-east1-c.discord.gg:443` returned 403.
+
+The configured guild has a dedicated voice channel named `test`. Running
+`voice_smoke` with that channel's ID reached Discord's assigned media host.
+The proxy rejected CONNECT to two assigned Dallas media hosts on port 2096
+with 403. UDP negotiation and DAVE audio remain unverified on Discord.
+
+The local adapter started with the registered command ID and rejected an
+unsigned POST with HTTP 401. The application lookup reported no interactions endpoint. Live signed PING,
+command delivery, deferred edit, and follow-up require a Discord-reachable
+HTTPS route and command invocation in the dedicated guild. OAuth still needs
+a registered loopback redirect and test-account consent.
+
+The REST candidate passed the Linux commands in **Candidate gates** above on
+Rust 1.100.1, with the isolated feature loop extended to include `voice`.
+The all-feature suite passed 78 tests, the example suite passed three, and
+the core-only suite passed nine. The Rust 1.85.0 interaction build passed
+22 tests with `cargo +1.85.0 test --locked --features interactions`. All four
+manual release benchmarks ran. See the [paired measurements](performance.md#rest-cooldown-comparison-with-4b1b1e7).
+
+Package verification used `cargo package --allow-dirty --all-features --locked`
+to include the working tree changes. The archive contains 67 files.
+
+### Live retry after the network update
+
+The release `gateway_smoke` completed against the dedicated guild and printed
+`Verified Gateway READY and RESUMED.` The release `voice_smoke` reached media
+host assignment on two attempts. The proxy returned HTTP 403 for CONNECT to
+`c-dfw14-d047c462.discord.media:443` and `c-dfw05-105b6ea9.discord.media:2096`
+before UDP negotiation. Join and leave confirmation and encrypted audio
+remain open on the release checklist.

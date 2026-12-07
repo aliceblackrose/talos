@@ -20,7 +20,7 @@ Use the [progress ledger](progress.md) for evidence and the
 - [ ] Verify signed PING and command delivery. Observe the ephemeral defer, edit,
   and follow-up in Discord.
 - [x] Verify authenticated Gateway READY for the dedicated guild.
-- [ ] Verify RESUMED after reconnecting to Discord's regional Gateway.
+- [x] Verify RESUMED after reconnecting to Discord's regional Gateway.
 - [ ] Verify live OAuth authorization, code exchange, profile retrieval,
   token refresh, and matching profile identity after rotation.
 - [ ] Verify an authenticated voice join, UDP negotiation, and leave in a dedicated

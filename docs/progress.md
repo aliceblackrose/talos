@@ -149,3 +149,12 @@ manual release benchmarks ran. See the [paired measurements](performance.md#rest
 
 Package verification used `cargo package --allow-dirty --all-features --locked`
 to include the working tree changes. The archive contains 67 files.
+
+### Live retry after the network update
+
+The release `gateway_smoke` completed against the dedicated guild and printed
+`Verified Gateway READY and RESUMED.` The release `voice_smoke` reached media
+host assignment on two attempts. The proxy returned HTTP 403 for CONNECT to
+`c-dfw14-d047c462.discord.media:443` and `c-dfw05-105b6ea9.discord.media:2096`
+before UDP negotiation. Join and leave confirmation and encrypted audio
+remain open on the release checklist.

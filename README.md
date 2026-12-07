@@ -12,8 +12,8 @@ loaded credentials.
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream and optional zstd-stream compression, and typed message, channel, member, and role events. |
 | Voice | Guild voice join, move, and leave, Voice Gateway v8 Resume, UDP discovery, and sending and receiving DAVE-encrypted Opus. |
-| Verification | The CI matrix at `099d8cd` passed on Linux, Windows, and macOS, including voice. Live Discord checks confirmed the application identity, guild command registration, and authenticated Gateway READY for the dedicated guild. |
-| Remaining | Signed delivery and webhooks, regional Gateway Resume, OAuth consent and refresh, and live voice negotiation and audio. |
+| Verification | The CI matrix at `099d8cd` passed on Linux, Windows, and macOS, including voice. Live Discord checks confirmed the application identity, guild command registration, and authenticated Gateway READY and RESUMED for the dedicated guild. |
+| Remaining | Signed delivery and webhooks, OAuth consent and refresh, and live voice negotiation and audio. |
 
 See the [release checklist](docs/release-checklist.md) for outstanding gates and
 the [progress ledger](docs/progress.md) for the revision and evidence behind each result.

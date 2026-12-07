@@ -67,7 +67,7 @@ build, rustdoc, and package verification. Match the run's head SHA to the
 candidate revision before using it as release evidence.
 [Candidate CI](https://github.com/aliceblackrose/talos/actions/workflows/ci.yml?query=branch%3Afeat%2Ftalos-v0.1.0-rc)
 
-## Live verification
+## Live verification · December 4, 2026
 
 - [ ] Accepted test-app credentials. The Cloud bindings supplied application
   ID, public key, bot token, and guild ID. Discord returned HTTP 401 to both
@@ -112,4 +112,35 @@ Clippy, rustdoc, and cargo-deny advisories, licenses, and sources passed.
 - [ ] Verify against an authenticated Discord voice channel. The environment's
   bot token failed the earlier authenticated Discord requests and no test
   voice channel was configured. See the [voice smoke guide](voice.md).
-- [ ] Run the voice tests on Windows and macOS.
+- [x] The Windows and macOS all-feature jobs passed at `4b1b1e7`.
+
+## Candidate review · December 7, 2026
+
+The [CI run for `4b1b1e7`](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
+passed all six jobs, including dependency policy, Linux core and voice MSRV
+jobs, and all-feature Windows and macOS tests. The subsequent local REST
+changes still need their own hosted CI run.
+
+Discord accepted the configured bot token at `GET /applications/@me`.
+The ID and verification key matched the configured application. The release
+build of `discord_smoke register` stopped while listing the configured guild's
+commands with HTTP 403, Discord code 50001 (Missing Access). No command was
+created. The zlib `gateway_smoke` received authenticated READY, but its guild
+list omitted the configured test guild, so the example stopped before Resume.
+A direct lookup of the configured guild returned HTTP 404.
+
+The application lookup reported no interactions endpoint. Live signed PING,
+command delivery, deferred edit, and follow-up require a Discord-reachable
+HTTPS route and command invocation in the dedicated guild. OAuth still needs
+a registered loopback redirect and test-account consent. The voice smoke
+check also needs a configured dedicated voice channel.
+
+The REST candidate passed the Linux commands in **Candidate gates** above on
+Rust 1.100.1, with the isolated feature loop extended to include `voice`.
+The all-feature suite passed 78 tests, the example suite passed three, and
+the core-only suite passed nine. The Rust 1.85.0 interaction build passed
+22 tests with `cargo +1.85.0 test --locked --features interactions`. All four
+manual release benchmarks ran. See the [paired measurements](performance.md#rest-cooldown-comparison-with-4b1b1e7).
+
+Package verification used `cargo package --allow-dirty --all-features --locked`
+to include the working tree changes. The archive contains 67 files.

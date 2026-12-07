@@ -77,3 +77,25 @@ The correctness suites passed on Linux with Rust 1.85.0 and stable 1.100.1.
 The all-feature run passed 70 tests. The core-only run passed nine tests on
 Rust 1.85.0. Formatting, all-target Clippy, independent `rest`, `interactions`,
 and `gateway` builds, and warning-free rustdoc also passed.
+
+## REST cooldown comparison with `4b1b1e7`
+
+Both executables ran on the same AMD EPYC 9V74 virtual CPU with Rust 1.100.1,
+the committed lockfile, and all features in release mode. The baseline used
+the same benchmark source with the original production code. Five paired runs
+alternated execution order with the build jobs idle. Each result is the median
+of the five process medians, in nanoseconds per operation.
+
+| Workload | Baseline | Candidate | Throughput ratio |
+| --- | ---: | ---: | ---: |
+| No active cooldowns | 134.45 | 66.42 | 2.02× |
+| 64 active cooldowns | 237.69 | 175.96 | 1.35× |
+| 1,024 active cooldowns | 239.88 | 176.99 | 1.36× |
+| Refresh at capacity (2,048 entries) | 10,527.56 | 239.88 | 43.89× |
+| Short cooldown churn | 531.29 | 431.99 | 1.23× |
+
+The full-table workload applies another exhausted response for a known channel
+while all cooldowns are active. Refreshing its existing route and bucket now
+takes two lookups without scanning the table. An unseen key triggers reclamation
+only if it needs a slot. The coordinator also uses prevalidated HTTP header
+names when reading Discord responses. These timings measure local bookkeeping.

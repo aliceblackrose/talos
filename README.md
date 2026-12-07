@@ -4,7 +4,7 @@ Talos is an application-first Discord API v10 library written in Rust. The
 default build provides application identity, typed Discord IDs and explicitly
 loaded credentials.
 
-## Progress stamp · December 5, 2026
+## Project status
 
 | Area | Current status |
 | --- | --- |
@@ -12,13 +12,12 @@ loaded credentials.
 | REST and OAuth2 | Global and guild command management, channel message pagination, text writes and attachment uploads, guild member and role management, installation links, OAuth2 with PKCE, profile reads, and token refresh. |
 | Gateway | Shard selection, shared Identify quotas, heartbeat, bounded Resume retries, HTTP CONNECT proxy support, zlib-stream and optional zstd-stream compression, and typed message, channel, member, and role events. |
 | Voice | Guild voice join, move, and leave, Voice Gateway v8 Resume, UDP discovery, and sending and receiving DAVE-encrypted Opus. |
-| Verification | Voice negotiation and encrypted media are covered by local fixtures. The existing core suite also passed on Windows and macOS, and the main Gateway connector decoded live HELLO messages with both compression modes. |
-| Remaining | Authenticated Discord voice, Gateway, interaction, and OAuth2 verification. |
+| Verification | Loopback suites cover application workflows, Gateway reconnects, and voice negotiation and media. GitHub Actions passed on Linux, Windows, and macOS for the December 5 baseline. |
+| Remaining | Authenticated Discord interaction, Gateway, OAuth2, and voice checks, plus CI for subsequent changes. |
 
-The project is **85% complete** against the
-[completion checklist](docs/progress.md#completion-checklist). See the
-[test-guild example](docs/discord-smoke.md) and
-[verification record](docs/progress.md#transport-verification).
+See the [application feature checklist](docs/progress.md#application-feature-checklist),
+[release checklist](docs/release-checklist.md), and
+[test-guild smoke guide](docs/discord-smoke.md).
 
 ## Discord transports
 

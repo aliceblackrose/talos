@@ -55,6 +55,14 @@ if the test app was configured for another service.
 
 ## Verify Gateway Identify and Resume
 
+To check the network and decoder first, run the credential-free Gateway
+HELLO smoke test. It opens a TLS WebSocket and validates the HELLO payload
+in JSON, zlib-stream, and Zstandard modes without sending Identify.
+
+```sh
+cargo test --locked --features gateway-zstd --lib live_gateway_hello -- --ignored --nocapture
+```
+
 Use the same application ID, bot token, and `TALOS_TEST_GUILD_ID` from
 registration. The Gateway example requests the guilds intent, checks that
 the test guild appears in READY, drops the first socket, and waits for

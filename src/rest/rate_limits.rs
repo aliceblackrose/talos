@@ -1,11 +1,11 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use serde::Deserialize;
-use ureq::http::HeaderMap;
+use ureq::http::{HeaderMap, HeaderName, header::RETRY_AFTER};
 
 use super::{CommandOperation, RateLimitScope, RestError, Route};
 #[cfg(feature = "interaction-webhooks")]
@@ -15,6 +15,11 @@ use crate::{ChannelId, GuildId};
 const MAX_ACTIVE_LIMITS: usize = 2048;
 const MAX_BUCKET_LENGTH: usize = 128;
 const MISSING_RESET_DELAY: Duration = Duration::from_secs(60);
+const BUCKET: HeaderName = HeaderName::from_static("x-ratelimit-bucket");
+const GLOBAL: HeaderName = HeaderName::from_static("x-ratelimit-global");
+const REMAINING: HeaderName = HeaderName::from_static("x-ratelimit-remaining");
+const RESET_AFTER: HeaderName = HeaderName::from_static("x-ratelimit-reset-after");
+const SCOPE: HeaderName = HeaderName::from_static("x-ratelimit-scope");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum RouteKind {
@@ -170,11 +175,13 @@ impl RateLimits {
         match [route_limit, shared_limit]
             .into_iter()
             .flatten()
-            .max_by_key(|cooldown| cooldown.remaining(now))
-            .and_then(|cooldown| cooldown.error(now))
+            .map(|cooldown| (cooldown.scope, cooldown.remaining(now)))
+            .max_by_key(|&(_, remaining)| remaining)
         {
-            Some(error) => Err(error),
-            None => Ok(()),
+            Some((scope, retry_after)) if !retry_after.is_zero() => {
+                Err(RestError::RateLimited { scope, retry_after })
+            }
+            _ => Ok(()),
         }
     }
 
@@ -186,10 +193,10 @@ impl RateLimits {
     ) {
         let route = route.into();
         self.observe_bucket(route, headers);
-        if header(headers, "x-ratelimit-remaining") == Some("0") {
+        if header(headers, &REMAINING) == Some("0") {
             self.record(
                 route,
-                retry_header(headers, "x-ratelimit-reset-after").unwrap_or(MISSING_RESET_DELAY),
+                retry_header(headers, &RESET_AFTER).unwrap_or(MISSING_RESET_DELAY),
                 RateLimitScope::Route,
                 now,
             );
@@ -205,10 +212,10 @@ impl RateLimits {
     ) -> RestError {
         let route = route.into();
         self.observe_bucket(route, headers);
-        let header_scope = header(headers, "x-ratelimit-scope");
+        let header_scope = header(headers, &SCOPE);
         let body = body.unwrap_or_default();
         let scope = if body.global
-            || header(headers, "x-ratelimit-global") == Some("true")
+            || header(headers, &GLOBAL) == Some("true")
             || header_scope == Some("global")
         {
             RateLimitScope::Global
@@ -217,9 +224,9 @@ impl RateLimits {
         } else {
             RateLimitScope::Route
         };
-        let retry_after = retry_header(headers, "retry-after")
+        let retry_after = retry_header(headers, &RETRY_AFTER)
             .max(body.retry_after.and_then(seconds))
-            .or_else(|| retry_header(headers, "x-ratelimit-reset-after"))
+            .or_else(|| retry_header(headers, &RESET_AFTER))
             .unwrap_or(MISSING_RESET_DELAY);
         self.record(route, retry_after, scope, now);
         self.check(route, now)
@@ -229,7 +236,7 @@ impl RateLimits {
 
     fn observe_bucket(&mut self, route: RateRoute, headers: &HeaderMap) {
         let RateRoute(kind, _) = route;
-        if let Some(bucket) = header(headers, "x-ratelimit-bucket")
+        if let Some(bucket) = header(headers, &BUCKET)
             .filter(|bucket| !bucket.is_empty() && bucket.len() <= MAX_BUCKET_LENGTH)
         {
             if self
@@ -268,16 +275,18 @@ impl RateLimits {
         let route_key = LimitKey::Route(kind);
         let bucket_key = self.buckets.get(&kind).cloned().map(LimitKey::Bucket);
         for key in [Some(route_key), bucket_key].into_iter().flatten() {
-            let key = (key, major);
-            if let Some(previous) = self.limits.get_mut(&key) {
-                if previous.remaining(now) <= duration {
-                    *previous = cooldown;
+            let has_room = self.limits.len() < MAX_ACTIVE_LIMITS;
+            match self.limits.entry((key, major)) {
+                Entry::Occupied(mut entry) => {
+                    if entry.get().remaining(now) <= duration {
+                        entry.insert(cooldown);
+                    }
                 }
-            } else if self.limits.len() < MAX_ACTIVE_LIMITS {
-                self.limits.insert(key, cooldown);
-            } else {
+                Entry::Vacant(entry) if has_room => {
+                    entry.insert(cooldown);
+                }
                 // Preserve active limits when the bounded table is full.
-                self.record_global(cooldown);
+                Entry::Vacant(_) => self.record_global(cooldown),
             }
         }
     }
@@ -299,11 +308,11 @@ pub(super) struct RateLimitBody {
     global: bool,
 }
 
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+fn header<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     headers.get(name)?.to_str().ok()
 }
 
-fn retry_header(headers: &HeaderMap, name: &str) -> Option<Duration> {
+fn retry_header(headers: &HeaderMap, name: &HeaderName) -> Option<Duration> {
     seconds(header(headers, name)?.parse().ok()?)
 }
 

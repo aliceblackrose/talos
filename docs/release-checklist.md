@@ -10,13 +10,19 @@ Use the [progress ledger](progress.md) for evidence and the
 - [x] Verify the locked feature builds, lint, examples, unit and loopback
   tests, and dependency policy on Linux.
 - [x] Verify the Linux release build, rustdoc, and package.
-- [ ] Verify the candidate CI matrix on Linux (Rust 1.85 and stable), Windows
+- [x] Verify the baseline `4b1b1e7` CI matrix on Linux (Rust 1.85 with
+  interactions, Rust 1.91 with voice, and stable with all features), Windows
   (stable), and macOS (stable).
+  [GitHub Actions run 47521938843](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
+- [ ] Verify the same CI matrix for the next release candidate revision.
 - [ ] Verify command registration in the dedicated guild and signed PING and
   command delivery. Observe the ephemeral defer, edit, and follow-up in Discord.
 - [ ] Verify authenticated Gateway READY for the dedicated guild and RESUMED
   after reconnecting.
 - [ ] Verify live OAuth authorization, code exchange, profile retrieval,
   token refresh, and matching profile identity after rotation.
+- [ ] Verify authenticated guild voice join, UDP negotiation, and leave.
+  Check DAVE-encrypted audio in both directions with a second test participant.
+  [Voice smoke guide](voice.md)
 - [x] Review the final diff and package contents for scope, credentials, and
   generated artifacts.

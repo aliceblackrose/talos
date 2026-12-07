@@ -76,6 +76,36 @@ async fn read(server: &mut Connection<TcpStream>) -> Value {
 }
 
 #[test]
+#[ignore = "manual check against Discord's public Gateway"]
+fn live_gateway_hello() {
+    async_io::block_on(async {
+        let host = GatewayHost::parse("wss://gateway.discord.gg").unwrap();
+        for mode in [
+            GatewayCompression::None,
+            GatewayCompression::ZlibStream,
+            #[cfg(feature = "gateway-zstd")]
+            GatewayCompression::ZstdStream,
+        ] {
+            let mut connection = Connection::connect(&host, mode)
+                .await
+                .unwrap_or_else(|error| panic!("{mode:?} connection: {error}"));
+            let mut decoder = compression::Decoder::new(mode).unwrap();
+            let frame = before(
+                Instant::now() + HELLO_TIMEOUT,
+                socket::receive(&mut connection.receiver, &mut decoder),
+            )
+            .await
+            .and_then(|result| result)
+            .unwrap_or_else(|error| panic!("{mode:?} HELLO: {error}"));
+            assert_eq!(frame.op, 10, "{mode:?} HELLO opcode");
+            let hello: Hello = serde_json::from_value(frame.data).unwrap();
+            assert!((1..=MAX_HEARTBEAT_MS).contains(&hello.heartbeat_interval));
+            println!("Verified Discord Gateway HELLO with {mode:?}.");
+        }
+    });
+}
+
+#[test]
 fn websocket_session_identifies_heartbeats_and_resumes_in_sequence() {
     let rest = rest();
     let mut gateway = gateway(&rest);

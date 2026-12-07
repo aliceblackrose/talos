@@ -56,61 +56,71 @@ impl Decoder {
     }
 
     pub(super) fn buffer(&mut self) -> &mut Vec<u8> {
-        self.packet.clear();
         &mut self.packet
     }
 
     pub(super) fn frame(&mut self, text: bool) -> Result<Option<Frame>, GatewayError> {
-        match (&mut self.codec, text) {
-            (Codec::Plain, true) => parse(&self.packet).map(Some),
+        let frame = match (&mut self.codec, text) {
+            (Codec::Plain, true) => parse(&self.packet),
             (Codec::Zlib(inflater), false) => {
-                if self.packet.len() + self.scratch.len() > MAX_MESSAGE_BYTES {
+                if self.packet.len() > MAX_MESSAGE_BYTES {
                     return Err(GatewayError::InvalidPayload);
                 }
-                self.scratch.extend_from_slice(&self.packet);
-                if !self.scratch.ends_with(&FLUSH_SUFFIX) {
+                // The WebSocket receiver appends to the buffer. Keep partial
+                // compressed messages there until the flush marker arrives.
+                if !self.packet.ends_with(&FLUSH_SUFFIX) {
                     return Ok(None);
                 }
-                self.packet.clear();
-                inflate(inflater, &self.scratch, &mut self.packet)?;
-                self.scratch.clear();
-                parse(&self.packet).map(Some)
+                let written = inflate(inflater, &self.packet, &mut self.scratch)?;
+                parse(&self.scratch[..written])
             }
             #[cfg(feature = "gateway-zstd")]
             (Codec::Zstd(decoder), false) => {
-                self.scratch.clear();
-                decoder.decode(&self.packet, &mut self.scratch)?;
-                parse(&self.scratch).map(Some)
+                let written = decoder.decode(&self.packet, &mut self.scratch)?;
+                parse(&self.scratch[..written])
             }
             _ => Err(GatewayError::InvalidPayload),
-        }
+        };
+        self.packet.clear();
+        frame.map(Some)
     }
+}
+
+fn output_space(output: &mut Vec<u8>, written: usize) -> &mut [u8] {
+    if written == output.len() {
+        // One extra byte distinguishes a payload at the limit from one over it.
+        let size = (output.len() * 2).clamp(8192, MAX_MESSAGE_BYTES + 1);
+        output.reserve_exact(size - output.len());
+        output.resize(size, 0);
+    }
+    &mut output[written..]
 }
 
 fn inflate(
     inflater: &mut Decompress,
     input: &[u8],
     output: &mut Vec<u8>,
-) -> Result<(), GatewayError> {
+) -> Result<usize, GatewayError> {
     let mut offset = 0;
-    let mut chunk = [0; 8192];
+    let mut written = 0;
     loop {
+        let space = output_space(output, written);
         let before_in = inflater.total_in();
         let before_out = inflater.total_out();
         let status = inflater
-            .decompress(&input[offset..], &mut chunk, FlushDecompress::Sync)
+            .decompress(&input[offset..], space, FlushDecompress::Sync)
             .map_err(|_| GatewayError::InvalidPayload)?;
         let consumed = (inflater.total_in() - before_in) as usize;
-        let written = (inflater.total_out() - before_out) as usize;
+        let produced = (inflater.total_out() - before_out) as usize;
         offset += consumed;
-        if status == Status::StreamEnd || output.len() + written > MAX_MESSAGE_BYTES {
+        written += produced;
+        if status == Status::StreamEnd || written > MAX_MESSAGE_BYTES {
             return Err(GatewayError::InvalidPayload);
         }
-        output.extend_from_slice(&chunk[..written]);
-        if offset == input.len() && written < chunk.len() {
-            return Ok(());
+        if offset == input.len() && produced < space.len() {
+            return Ok(written);
         }
-        if consumed == 0 && written == 0 {
+        if consumed == 0 && produced == 0 {
             return Err(GatewayError::InvalidPayload);
         }
     }
@@ -208,6 +218,25 @@ mod tests {
                     },
                 );
             }
+            #[cfg(feature = "gateway-zstd")]
+            {
+                let mut compressor = zstd_safe::CCtx::create();
+                let packets: Vec<_> = frames
+                    .iter()
+                    .map(|frame| zstd::flush_fixture(&mut compressor, frame))
+                    .collect();
+                println!(
+                    "FIXTURE {name} mean-zstd-bytes={}",
+                    packets.iter().map(Vec::len).sum::<usize>() / packets.len()
+                );
+                crate::benchmarks::measure(&format!("gateway/zstd/{name}"), packets.len(), || {
+                    let mut decoder = Decoder::new(GatewayCompression::ZstdStream).unwrap();
+                    for packet in &packets {
+                        decoder.buffer().extend_from_slice(black_box(packet));
+                        black_box(decoder.frame(false).unwrap().unwrap());
+                    }
+                });
+            }
         }
     }
 
@@ -247,5 +276,43 @@ mod tests {
             decoder.frame(false),
             Err(GatewayError::InvalidPayload)
         ));
+    }
+
+    #[test]
+    fn caps_combined_zlib_input_across_websocket_messages() {
+        let mut decoder = Decoder::new(GatewayCompression::ZlibStream).unwrap();
+        decoder.buffer().resize(MAX_MESSAGE_BYTES - 3, 0);
+        assert!(decoder.frame(false).unwrap().is_none());
+        decoder.buffer().extend_from_slice(&FLUSH_SUFFIX);
+        assert!(matches!(
+            decoder.frame(false),
+            Err(GatewayError::InvalidPayload)
+        ));
+    }
+
+    #[test]
+    fn accepts_decompressed_output_at_the_limit_and_reuses_the_buffer() {
+        let mut payload = br#"{"op":10}"#.to_vec();
+        payload.resize(MAX_MESSAGE_BYTES, b' ');
+        let next = br#"{"op":11}"#;
+
+        let mut zlib = Compress::new(Compression::fast(), true);
+        let mut decoder = Decoder::new(GatewayCompression::ZlibStream).unwrap();
+        for (input, op) in [(payload.as_slice(), 10), (next.as_slice(), 11)] {
+            decoder.buffer().extend(compressed(&mut zlib, input));
+            assert_eq!(decoder.frame(false).unwrap().unwrap().op, op);
+        }
+
+        #[cfg(feature = "gateway-zstd")]
+        {
+            let mut zstd = zstd_safe::CCtx::create();
+            let mut decoder = Decoder::new(GatewayCompression::ZstdStream).unwrap();
+            for (input, op) in [(payload.as_slice(), 10), (next.as_slice(), 11)] {
+                decoder
+                    .buffer()
+                    .extend(zstd::flush_fixture(&mut zstd, input));
+                assert_eq!(decoder.frame(false).unwrap().unwrap().op, op);
+            }
+        }
     }
 }

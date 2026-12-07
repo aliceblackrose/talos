@@ -22,13 +22,13 @@ and alternate runs on an otherwise quiet host for comparisons.
   cooldowns and advances the simulated time by 1 ms per request.
 - Gateway workloads decode batches of 256 `MESSAGE_CREATE` or `GUILD_CREATE`
   frames. The mean JSON frame sizes are 281 bytes and 20,549 bytes. The zlib
-  workloads use one compression stream per batch. The split case divides the
-  zlib flush marker between two packets.
+  and Zstandard workloads each use one compression stream per batch. The
+  split zlib case divides the flush marker between two packets.
 - Interaction verification checks an Ed25519 signature and decodes a nested
   autocomplete request against a fixed clock.
 
-The benchmarks measure local library work. Live Discord request latency,
-OAuth browser flows, and zstd throughput are outside this measurement.
+The benchmarks measure local library work. Discord request latency, OAuth
+browser flows, and voice media are outside this measurement.
 
 ## Comparison with `0f4f314`
 

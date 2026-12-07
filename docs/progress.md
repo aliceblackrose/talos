@@ -6,6 +6,25 @@ revisions. The release checklist applies to this candidate.
 [Previous ledger](https://github.com/aliceblackrose/talos/blob/31855a7/docs/progress.md)
 · [Release checklist](release-checklist.md)
 
+## Application feature checklist
+
+The feature checks record implementation and local coverage. The
+[release checklist](release-checklist.md) tracks platform and live Discord
+verification.
+
+- [x] Typed Discord IDs, application identity, and explicit credential loading.
+- [x] Signed PING/PONG, slash and context-menu commands, and autocomplete.
+- [x] Global and guild application command management and dispatch.
+- [x] Buttons, string and entity selects, and text-input modals.
+- [x] Deferred acknowledgements, original responses, and follow-up operations.
+- [x] REST rate limits, channel message pagination, text writes, and attachments.
+- [x] Guild member reads and nicknames, role assignments, and role management.
+- [x] Guild and user installation contexts, OAuth2 PKCE, profiles, and refresh.
+- [x] Gateway shard selection, Identify quota, heartbeat, Resume, HTTP CONNECT,
+  bounded zlib and Zstandard streams, and typed resource dispatches.
+- [x] Guild voice state control, Voice Gateway v8, UDP, and DAVE Opus transport.
+- [x] Dedicated test-guild examples for signed delivery, Gateway, OAuth2, and voice.
+
 ## Baseline
 
 - Linux Rust 1.85.0 passed `cargo fetch --locked`,
@@ -112,4 +131,19 @@ Clippy, rustdoc, and cargo-deny advisories, licenses, and sources passed.
 - [ ] Verify against an authenticated Discord voice channel. The environment's
   bot token failed the earlier authenticated Discord requests and no test
   voice channel was configured. See the [voice smoke guide](voice.md).
-- [ ] Run the voice tests on Windows and macOS.
+- [x] Run the voice tests on Windows and macOS at `4b1b1e7`.
+  [GitHub Actions run 47521938843](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
+
+## December 6, 2026 verification
+
+GitHub Actions passed the full matrix for the merged baseline `4b1b1e7`.
+The Linux jobs covered Rust 1.85.0 with interactions, Rust 1.91.0 with
+voice and a Rust-linked musl build, and stable with all features.
+Windows and macOS passed the stable all-feature suites, including voice.
+The dependency policy and stable Linux package jobs also passed.
+[GitHub Actions run 47521938843](https://github.com/aliceblackrose/talos/actions/runs/47521938843)
+
+Discord returned HTTP 200 for public Gateway discovery and HTTP 401 on
+both `/api/v10/applications/@me` and `/api/v10/users/@me` with the
+configured test bot token. The Cloud environment had no OAuth client
+secret, configured voice channel, or public HTTPS interactions endpoint.
